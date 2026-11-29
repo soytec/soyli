@@ -13,7 +13,7 @@ import { projectConfiguration, screenshotProject, recordProject } from '#src/ser
 import { parseArgs } from 'node:util';
 import { join } from 'node:path';
 import { nip19 } from 'nostr-tools';
-import { scaffold, ScaffoldInputError } from '#src/creator/scaffold.ts';
+import { scaffold, initializeGit, ScaffoldInputError } from '#src/creator/scaffold.ts';
 import {
   Accounts,
   accountStorage,
@@ -486,7 +486,10 @@ export async function runCli() {
             )
           : undefined;
       const directory = remix?.directory ?? (await scaffold(process.cwd(), folder, template));
-      if (remix && remix.source !== 'git') await installCreatorSkills(directory);
+      if (remix && remix.source !== 'git') {
+        await installCreatorSkills(directory);
+        await initializeGit(directory);
+      }
       createdProject = directory;
       let account = values.identity === 'later' ? null : await accounts.current();
       let identity = values.identity;
