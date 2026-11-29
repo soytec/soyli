@@ -18,6 +18,8 @@
     "build": "bun scripts/build.ts",
     "packages:build": "bun scripts/build-packages.ts",
     "packages:verify": "bun scripts/verify-packages.ts",
+    "check:nix": "bash scripts/nix-check.sh",
+    "update:nix-hashes": "bash scripts/nix-update-hashes.sh",
     "test:standalone": "bun run build && bun scripts/smoke.ts",
     "check": "bun run --bun tsc --noEmit"
   },

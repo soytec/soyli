@@ -7,18 +7,33 @@ license and bundled upstream license notices are preserved.
 
 ## Upstream sync
 
-CLI and included shared implementation changes through upstream commit
-`e70792cc85aeaf35238084ac5a50527a4317895b` (`napplet-soy/main`, 2026-11-01 sync)
-have been ported from the original extraction baseline. This includes upstream
-CLI version 0.31.4,
-publish-time proposal reconciliation, retained-media review, check coverage,
-and coordinated napplet-owned audio. The coordinated-audio creator example
-and relevant publication/runtime regression tests are included locally.
+CLI, runtime, protocol, preview, creator guidance, and packaging changes through
+upstream commit `a732a92986d8a375b45dcbb9cc048ab16631b310` (`soytec/napplet-soy`
+`main`, `soyli-v0.35.0`) have been reconciled into `soytec/soyli`'s standalone
+`src/` layout. This includes:
+
+- NIP-5D port-bound identity, private port intrinsic capture, and `@napplet/shim@0.35.0`
+- Brokered `NAP-GAMEPAD` isolation (`PLAYER_ALLOW`), CLI intent target isolation,
+  draft #130 integration, and the non-`Navigator` runtime guard
+- Player-activated relative mouse capture in preview
+- Isolated `NAP-LLM` reference, native CVM checkout runtime (`@contextvm/sdk@0.14.3`),
+  and fullscreen shell dialogs/exports
+- Shared FIPS resource sessions and connection dashboard (`soy.fips/1`)
+- Experimental `NAP-WEBMCP` preview agent tools (`soy.webmcp/1`)
+- CEP-15 CVM schema discovery indexing and opt-in Playing Now room discovery
+- Standalone HTML remix checks, workshop Git read lock fix (`GIT_OPTIONAL_LOCKS=0`),
+  portable icon test fixtures, and 0.35.0 archetype/controller/FIPS/WebMCP guidance
+- Pure-ESM `@soytec/protocol`, `@soytec/runtime`, and `@soytec/creator` package
+  definitions (`packages/*`) verified with `bun run packages:verify`
+- Migrated `flake.nix` / `nix/*` packaging targeting `.bun-version` (`1.4.3`)
+  and updated release-channel prep (`soytec/soyli`, repo ID `1429634970`) with
+  `soyli-v0.36.0` bridge-release compatibility; see [CLI-RELEASES.md](CLI-RELEASES.md)
+  and [NIX.md](NIX.md).
 
 The standalone paths, build scripts and exact Bun 1.4.3 build requirement are
 preserved. Website, Studio, wallet, deployment and service/browser integration
 suites remain outside this repository. This is a source port, not a Git-history
-merge; updates still use the monorepo release channel described below.
+merge.
 
 The CLI is the primary application: source lives in `src`, regression tests in
 `src/__tests__`, and templates, support files, vendor snapshots, and distribution
@@ -45,15 +60,15 @@ This is a source change, not a standalone release or installer-channel cutover.
 
 ## Remaining release work
 
-- The imported version metadata remains the upstream CLI version; package.json's
-  initial repository version does not establish a new public release.
-- `soyli update` and its embedded installer still use the existing upstream release
-  channel. A standalone release channel, installer URLs, and version policy need
-  to be established before publishing this fork independently.
-- Cross-platform release archives, hosted installer delivery, CI, and Nix packaging
-  have not been migrated. The local build requires the version in `.bun-version`.
-- The website, studio, hosted services, and their service/browser integration test
-  suites are outside this extraction. The migrated CLI tests run locally here.
+- Refresh `nodeModules.outputHash` in `nix/package.nix` on a Linux host with Nix
+  (`bun run update:nix-hashes`) and run `bun run check:nix` before enabling Nix
+  release gating.
+- Cut the coordinated `soyli-v0.36.0` bridge release to both `soytec/soyli` and
+  `soytec/napplet-soy` (see [CLI-RELEASES.md](CLI-RELEASES.md)), and publish
+  `@soytec/protocol`, `@soytec/runtime`, and `@soytec/creator` to npm when
+  authorized.
+- Website, hosted Studio, and catalog/API deployment remain in `soytec/napplet-soy`
+  and `soytec/napplet-services`.
 
 Public network destinations and pinned downloads remain external services, as
 required by the CLI's publishing and toolchain behavior. Self-contained here means
