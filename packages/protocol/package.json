@@ -1,0 +1,122 @@
+{
+  "name": "@soytec/protocol",
+  "version": "0.35.0",
+  "description": "Browser-safe NIP-5D napplet protocol parsing, signature verification, manifest media, social, and diagnostic primitives.",
+  "type": "module",
+  "license": "MIT",
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/soytec/soyli.git",
+    "directory": "packages/protocol"
+  },
+  "homepage": "https://github.com/soytec/soyli",
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./artifact": {
+      "types": "./dist/artifact.d.ts",
+      "default": "./dist/artifact.js"
+    },
+    "./comment-content": {
+      "types": "./dist/comment-content.d.ts",
+      "default": "./dist/comment-content.js"
+    },
+    "./diagnostics": {
+      "types": "./dist/diagnostics.d.ts",
+      "default": "./dist/diagnostics.js"
+    },
+    "./discovery": {
+      "types": "./dist/discovery.d.ts",
+      "default": "./dist/discovery.js"
+    },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "default": "./dist/events.js"
+    },
+    "./icon": {
+      "types": "./dist/icon.d.ts",
+      "default": "./dist/icon.js"
+    },
+    "./invoice": {
+      "types": "./dist/invoice.d.ts",
+      "default": "./dist/invoice.js"
+    },
+    "./linked-media": {
+      "types": "./dist/linked-media.d.ts",
+      "default": "./dist/linked-media.js"
+    },
+    "./manifest": {
+      "types": "./dist/manifest.d.ts",
+      "default": "./dist/manifest.js"
+    },
+    "./presentation": {
+      "types": "./dist/presentation.d.ts",
+      "default": "./dist/presentation.js"
+    },
+    "./presentation-pairs": {
+      "types": "./dist/presentation-pairs.d.ts",
+      "default": "./dist/presentation-pairs.js"
+    },
+    "./preview": {
+      "types": "./dist/preview.d.ts",
+      "default": "./dist/preview.js"
+    },
+    "./preview-video": {
+      "types": "./dist/preview-video.d.ts",
+      "default": "./dist/preview-video.js"
+    },
+    "./profile": {
+      "types": "./dist/profile.d.ts",
+      "default": "./dist/profile.js"
+    },
+    "./publication": {
+      "types": "./dist/publication.d.ts",
+      "default": "./dist/publication.js"
+    },
+    "./publication-order": {
+      "types": "./dist/publication-order.d.ts",
+      "default": "./dist/publication-order.js"
+    },
+    "./remix": {
+      "types": "./dist/remix.d.ts",
+      "default": "./dist/remix.js"
+    },
+    "./social": {
+      "types": "./dist/social.d.ts",
+      "default": "./dist/social.js"
+    },
+    "./source-archive": {
+      "types": "./dist/source-archive.d.ts",
+      "default": "./dist/source-archive.js"
+    },
+    "./topics": {
+      "types": "./dist/topics.d.ts",
+      "default": "./dist/topics.js"
+    },
+    "./verify": {
+      "types": "./dist/verify.d.ts",
+      "default": "./dist/verify.js"
+    }
+  },
+  "dependencies": {
+    "@noble/curves": "2.0.1",
+    "@noble/hashes": "2.0.1",
+    "@scure/base": "2.4.0",
+    "nostr-tools": "2.25.2",
+    "zod": "4.6.2"
+  },
+  "optionalDependencies": {
+    "nostr-wasm": "0.1.0"
+  }
+}

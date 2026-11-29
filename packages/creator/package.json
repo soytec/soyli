@@ -1,0 +1,334 @@
+{
+  "name": "@soytec/creator",
+  "version": "0.35.0",
+  "description": "Server and CLI creator services for napplets: scaffolding, creator skills, project inspection, publishing, remixing, GRASP/NIP-34 collaboration, Blossom, and backend hosting. Compatible with Bun 1.3.8+ and Bun 1.4.3.",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "bun": ">=1.3.8"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/soytec/soyli.git",
+    "directory": "packages/creator"
+  },
+  "homepage": "https://github.com/soytec/soyli",
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./assets": {
+      "types": "./dist/services/assets/assets.d.ts",
+      "default": "./dist/services/assets/assets.js"
+    },
+    "./assets/related": {
+      "types": "./dist/services/assets/related.d.ts",
+      "default": "./dist/services/assets/related.js"
+    },
+    "./blossom/client": {
+      "types": "./dist/services/blossom/client.d.ts",
+      "default": "./dist/services/blossom/client.js"
+    },
+    "./blossom/protocol": {
+      "types": "./dist/services/blossom/protocol.d.ts",
+      "default": "./dist/services/blossom/protocol.js"
+    },
+    "./blossom/public": {
+      "types": "./dist/backend/blossom.d.ts",
+      "default": "./dist/backend/blossom.js"
+    },
+    "./blossom/transfer": {
+      "types": "./dist/services/blossom/transfer.d.ts",
+      "default": "./dist/services/blossom/transfer.js"
+    },
+    "./collaboration": {
+      "types": "./dist/services/collaboration/service.d.ts",
+      "default": "./dist/services/collaboration/service.js"
+    },
+    "./collaboration/applied": {
+      "types": "./dist/services/collaboration/applied.d.ts",
+      "default": "./dist/services/collaboration/applied.js"
+    },
+    "./collaboration/git": {
+      "types": "./dist/services/collaboration/git.d.ts",
+      "default": "./dist/services/collaboration/git.js"
+    },
+    "./collaboration/progress": {
+      "types": "./dist/services/collaboration/progress.d.ts",
+      "default": "./dist/services/collaboration/progress.js"
+    },
+    "./collaboration/protocol": {
+      "types": "./dist/services/collaboration/protocol.d.ts",
+      "default": "./dist/services/collaboration/protocol.js"
+    },
+    "./collaboration/transport": {
+      "types": "./dist/services/collaboration/transport.d.ts",
+      "default": "./dist/services/collaboration/transport.js"
+    },
+    "./dynamic/build": {
+      "types": "./dist/backend/dynamic/build.d.ts",
+      "default": "./dist/backend/dynamic/build.js"
+    },
+    "./dynamic/contracts": {
+      "types": "./dist/backend/dynamic/contracts.d.ts",
+      "default": "./dist/backend/dynamic/contracts.js"
+    },
+    "./dynamic/handler-types": {
+      "types": "./dist/backend/dynamic/handler-types.d.ts",
+      "default": "./dist/backend/dynamic/handler-types.js"
+    },
+    "./dynamic/module-source": {
+      "types": "./dist/backend/dynamic/module-source.d.ts",
+      "default": "./dist/backend/dynamic/module-source.js"
+    },
+    "./dynamic/runtime": {
+      "types": "./dist/backend/dynamic/runtime.d.ts",
+      "default": "./dist/backend/dynamic/runtime.js"
+    },
+    "./dynamic/sandbox": {
+      "types": "./dist/backend/dynamic/sandbox.d.ts",
+      "default": "./dist/backend/dynamic/sandbox.js"
+    },
+    "./dynamic/schema": {
+      "types": "./dist/backend/dynamic/schema.d.ts",
+      "default": "./dist/backend/dynamic/schema.js"
+    },
+    "./dynamic/server": {
+      "types": "./dist/backend/dynamic/server.d.ts",
+      "default": "./dist/backend/dynamic/server.js"
+    },
+    "./dynamic/service": {
+      "types": "./dist/backend/dynamic/service.d.ts",
+      "default": "./dist/backend/dynamic/service.js"
+    },
+    "./dynamic/source-files": {
+      "types": "./dist/backend/dynamic/source-files.d.ts",
+      "default": "./dist/backend/dynamic/source-files.js"
+    },
+    "./dynamic/source-http": {
+      "types": "./dist/backend/dynamic/source-http.d.ts",
+      "default": "./dist/backend/dynamic/source-http.js"
+    },
+    "./dynamic/worker": {
+      "types": "./dist/backend/dynamic/worker.d.ts",
+      "default": "./dist/backend/dynamic/worker.js"
+    },
+    "./dynamic/worker-process": {
+      "types": "./dist/backend/dynamic/worker-process.d.ts",
+      "default": "./dist/backend/dynamic/worker-process.js"
+    },
+    "./gamepad": {
+      "types": "./dist/creator/gamepad.d.ts",
+      "default": "./dist/creator/gamepad.js"
+    },
+    "./grasp": {
+      "types": "./dist/services/grasp.d.ts",
+      "default": "./dist/services/grasp.js"
+    },
+    "./identity/accounts": {
+      "types": "./dist/services/identity/accounts.d.ts",
+      "default": "./dist/services/identity/accounts.js"
+    },
+    "./identity/signer": {
+      "types": "./dist/services/identity/signer.d.ts",
+      "default": "./dist/services/identity/signer.js"
+    },
+    "./identity/studio-channel": {
+      "types": "./dist/services/identity/studio-channel.d.ts",
+      "default": "./dist/services/identity/studio-channel.js"
+    },
+    "./kit": {
+      "types": "./dist/creator/kit.d.ts",
+      "default": "./dist/creator/kit.js"
+    },
+    "./lifecycle": {
+      "types": "./dist/services/lifecycle.d.ts",
+      "default": "./dist/services/lifecycle.js"
+    },
+    "./lifecycle/transport": {
+      "types": "./dist/services/lifecycle-transport.d.ts",
+      "default": "./dist/services/lifecycle-transport.js"
+    },
+    "./manifest": {
+      "types": "./dist/creator/manifest.d.ts",
+      "default": "./dist/creator/manifest.js"
+    },
+    "./migration": {
+      "types": "./dist/services/migration.d.ts",
+      "default": "./dist/services/migration.js"
+    },
+    "./multiplayer/boards": {
+      "types": "./dist/backend/multiplayer/boards.d.ts",
+      "default": "./dist/backend/multiplayer/boards.js"
+    },
+    "./multiplayer/local-relay": {
+      "types": "./dist/backend/multiplayer/local-relay.d.ts",
+      "default": "./dist/backend/multiplayer/local-relay.js"
+    },
+    "./multiplayer/matchmaking": {
+      "types": "./dist/backend/multiplayer/matchmaking.d.ts",
+      "default": "./dist/backend/multiplayer/matchmaking.js"
+    },
+    "./multiplayer/rooms": {
+      "types": "./dist/backend/multiplayer/rooms.d.ts",
+      "default": "./dist/backend/multiplayer/rooms.js"
+    },
+    "./multiplayer/score-data": {
+      "types": "./dist/backend/multiplayer/score-data.d.ts",
+      "default": "./dist/backend/multiplayer/score-data.js"
+    },
+    "./multiplayer/server": {
+      "types": "./dist/backend/multiplayer/server.d.ts",
+      "default": "./dist/backend/multiplayer/server.js"
+    },
+    "./multiplayer/service": {
+      "types": "./dist/backend/multiplayer/service.d.ts",
+      "default": "./dist/backend/multiplayer/service.js"
+    },
+    "./preview-videos": {
+      "types": "./dist/backend/preview-videos.d.ts",
+      "default": "./dist/backend/preview-videos.js"
+    },
+    "./project-manager": {
+      "types": "./dist/services/project-manager.d.ts",
+      "default": "./dist/services/project-manager.js"
+    },
+    "./publish": {
+      "types": "./dist/services/publish/publish.d.ts",
+      "default": "./dist/services/publish/publish.js"
+    },
+    "./publish/artifact": {
+      "types": "./dist/services/publish/artifact.d.ts",
+      "default": "./dist/services/publish/artifact.js"
+    },
+    "./publish/binding": {
+      "types": "./dist/services/publish/binding.d.ts",
+      "default": "./dist/services/publish/binding.js"
+    },
+    "./publish/blobs": {
+      "types": "./dist/services/publish/blobs.d.ts",
+      "default": "./dist/services/publish/blobs.js"
+    },
+    "./publish/check-report": {
+      "types": "./dist/services/publish/check-report.d.ts",
+      "default": "./dist/services/publish/check-report.js"
+    },
+    "./publish/config": {
+      "types": "./dist/services/publish/config.d.ts",
+      "default": "./dist/services/publish/config.js"
+    },
+    "./publish/git-source": {
+      "types": "./dist/services/publish/git-source.d.ts",
+      "default": "./dist/services/publish/git-source.js"
+    },
+    "./publish/journal": {
+      "types": "./dist/services/publish/journal.d.ts",
+      "default": "./dist/services/publish/journal.js"
+    },
+    "./publish/legacy-backend-context": {
+      "types": "./dist/services/publish/legacy-backend-context.d.ts",
+      "default": "./dist/services/publish/legacy-backend-context.js"
+    },
+    "./publish/limits": {
+      "types": "./dist/services/publish/limits.d.ts",
+      "default": "./dist/services/publish/limits.js"
+    },
+    "./publish/media-review": {
+      "types": "./dist/services/publish/media-review.d.ts",
+      "default": "./dist/services/publish/media-review.js"
+    },
+    "./publish/outbox-report": {
+      "types": "./dist/services/publish/outbox-report.d.ts",
+      "default": "./dist/services/publish/outbox-report.js"
+    },
+    "./publish/project": {
+      "types": "./dist/services/publish/project.d.ts",
+      "default": "./dist/services/publish/project.js"
+    },
+    "./publish/relay": {
+      "types": "./dist/services/publish/relay.d.ts",
+      "default": "./dist/services/publish/relay.js"
+    },
+    "./publish/repository": {
+      "types": "./dist/services/publish/repository.d.ts",
+      "default": "./dist/services/publish/repository.js"
+    },
+    "./publish/source-archive": {
+      "types": "./dist/services/publish/source-archive.d.ts",
+      "default": "./dist/services/publish/source-archive.js"
+    },
+    "./publish/source-links": {
+      "types": "./dist/services/publish/source-links.d.ts",
+      "default": "./dist/services/publish/source-links.js"
+    },
+    "./publish/testing": {
+      "types": "./dist/services/publish/testing.d.ts",
+      "default": "./dist/services/publish/testing.js"
+    },
+    "./publish/website": {
+      "types": "./dist/services/publish/website.d.ts",
+      "default": "./dist/services/publish/website.js"
+    },
+    "./remix": {
+      "types": "./dist/services/remix/remix.d.ts",
+      "default": "./dist/services/remix/remix.js"
+    },
+    "./remix/archive": {
+      "types": "./dist/services/remix/archive.d.ts",
+      "default": "./dist/services/remix/archive.js"
+    },
+    "./remix/discovery": {
+      "types": "./dist/services/remix/discovery.d.ts",
+      "default": "./dist/services/remix/discovery.js"
+    },
+    "./scaffold": {
+      "types": "./dist/creator/scaffold.d.ts",
+      "default": "./dist/creator/scaffold.js"
+    },
+    "./standalone-project": {
+      "types": "./dist/toolchain/standalone-project.d.ts",
+      "default": "./dist/toolchain/standalone-project.js"
+    },
+    "./tooling": {
+      "types": "./dist/creator/tooling.d.ts",
+      "default": "./dist/creator/tooling.js"
+    },
+    "./visuals": {
+      "types": "./dist/creator/visuals.d.ts",
+      "default": "./dist/creator/visuals.js"
+    },
+    "./workshop-git": {
+      "types": "./dist/services/workshop-git.d.ts",
+      "default": "./dist/services/workshop-git.js"
+    }
+  },
+  "dependencies": {
+    "@contextvm/sdk": "0.14.3",
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.31.0",
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "@noble/hashes": "2.0.1",
+    "@scure/base": "2.4.0",
+    "@soytec/protocol": "0.35.0",
+    "@soytec/runtime": "0.35.0",
+    "applesauce-core": "7.0.3",
+    "applesauce-loaders": "7.0.2",
+    "applesauce-relay": "7.0.0",
+    "applesauce-signers": "7.0.1",
+    "entities": "7.0.0",
+    "ipaddr.js": "2.5.0",
+    "nostr-tools": "2.25.2",
+    "quickjs-emscripten": "0.31.0",
+    "rxjs": "7.8.2",
+    "ws": "8.21.3",
+    "zod": "4.6.2"
+  }
+}

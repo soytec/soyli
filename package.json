@@ -16,6 +16,8 @@
     "typecheck": "bun check",
     "test": "bun test",
     "build": "bun scripts/build.ts",
+    "packages:build": "bun scripts/build-packages.ts",
+    "packages:verify": "bun scripts/verify-packages.ts",
     "test:standalone": "bun run build && bun scripts/smoke.ts",
     "check": "bun run --bun tsc --noEmit"
   },
