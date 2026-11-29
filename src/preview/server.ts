@@ -1,3 +1,7 @@
+import { Connections, connectionInput } from './inference/connections.ts';
+import { InferenceJobs } from './inference/inference-jobs.ts';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { relatedAssetHtml } from '#src/services/assets/related.ts';
 import { diagnose, formatDiagnostic } from '#src/diagnostics.ts';
 import { manageProject, editProject } from '#src/services/project-manager.ts';
@@ -63,6 +67,7 @@ export type PreviewRevision = {
   uploadServers: string[];
   hostIdentity: string;
   backendIdentity?: string;
+  gameAddress?: string;
   requires: string[];
   relays: string[];
 };
@@ -82,6 +87,15 @@ export function startPreviewServer(
     workshop?: Workshop;
   } = { network: 'public' },
 ) {
+  let inference: Promise<{ connections: Connections; jobs: InferenceJobs }> | undefined;
+  const inferenceContext = () =>
+    (inference ??= (async () => {
+      const connections = new Connections(
+        process.env.SOYLI_INFERENCE_DIRECTORY || join(homedir(), '.config', 'soyli', 'inference'),
+      );
+      await connections.initialize();
+      return { connections, jobs: new InferenceJobs(connections) };
+    })());
   let capturing = false;
   const managerToken = crypto.randomUUID();
   async function revision() {
@@ -117,6 +131,7 @@ export function startPreviewServer(
       hostIdentity: `local-preview:${config.previewId}:${artifactHash}`,
       ...(backend
         ? {
+            gameAddress: backend.napplet,
             backendIdentity: `${backend.pubkey}:35129:${projectIdentity(backend.project)}:${artifactHash}`,
           }
         : {}),
@@ -150,6 +165,35 @@ export function startPreviewServer(
       if (listing.readOnly && request.method !== 'GET')
         return new Response('This frozen preview is read-only.', { status: 405, headers: noStore });
       try {
+        if (url.pathname.startsWith('/inference/')) {
+          if (
+            request.headers.get('X-Soyli-Token') !== managerToken ||
+            (request.method !== 'GET' && request.headers.get('Origin') !== url.origin)
+          )
+            return new Response('Forbidden', { status: 403, headers: noStore });
+          const { connections, jobs } = await inferenceContext();
+          const path = url.pathname.slice('/inference/'.length);
+          if (path === 'state' && request.method === 'GET')
+            return Response.json({ connections: connections.state() }, { headers: noStore });
+          if (request.method !== 'POST') return new Response('Not found', { status: 404 });
+          const input = JSON.parse(
+            new TextDecoder().decode(await readBytes(new Response(request.body), 8 * 1024 * 1024)),
+          );
+          const action = path.replace(/^connections\//, '');
+          let result: unknown;
+          if (action.startsWith('llm-')) result = await jobs.action(action, input);
+          else if (action === 'save') result = await connections.save(connectionInput.parse(input));
+          else if (action === 'models') result = await connections.models(input);
+          else if (action === 'model') result = await connections.setModel(input);
+          else if (action === 'select')
+            result = await connections.select(z.string().uuid().parse(input.id));
+          else if (action === 'remove')
+            result = await connections.remove(z.string().uuid().parse(input.id));
+          else if (action === 'test')
+            result = await connections.test(z.string().uuid().parse(input.id));
+          else return new Response('Not found', { status: 404 });
+          return Response.json(result, { headers: noStore });
+        }
         if (url.pathname.startsWith('/workshop')) {
           if (!listing.workshop) return new Response('Not found', { status: 404 });
           if (request.headers.get('X-Soyli-Token') !== managerToken)
@@ -368,7 +412,9 @@ export function startPreviewServer(
                 'Content-Security-Policy':
                   // srcdoc inherits this policy too; its own stricter CSP removes
                   // 'self' and all network access while allowing embedded code.
-                  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; frame-src 'self'${listing.workshop ? ' http://127.0.0.1:*' : ''}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${listing.workshop ? "'none'" : "'self' http://127.0.0.1:* http://localhost:*"}`,
+                  // frame-src also governs a napplet navigating its own frame before
+                  // its first load, so only the workshop's loopback review is framed.
+                  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; frame-src ${listing.workshop ? 'http://127.0.0.1:*' : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors ${listing.workshop ? "'none'" : "'self' http://127.0.0.1:* http://localhost:*"}`,
               },
             },
           );
@@ -386,5 +432,10 @@ export function startPreviewServer(
     },
   });
   if (announce) console.log(`Local napplet preview: ${server.url}`);
+  const stop = server.stop.bind(server);
+  server.stop = ((...args: Parameters<typeof stop>) => {
+    void inference?.then((c) => c.jobs.close());
+    return stop(...args);
+  }) as typeof server.stop;
   return server;
 }

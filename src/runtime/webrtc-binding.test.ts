@@ -17,10 +17,7 @@ async function fixture() {
       receive = (m) => this.port1.onmessage?.(new MessageEvent('message', { data: m }));
     }
   }
-  const listeners: ((e: unknown) => void)[] = [];
-  const window: any = { parent: { postMessage(m: unknown) { sent.push(m); } },
-    addEventListener(_type: string, handler: (e: unknown) => void) { listeners.push(handler); } };
-  receive = message => { for (const listener of listeners) listener({source: window.parent, data: message}); };
+  const window: any = { parent: { postMessage() {} } };
   const shim = await Bun.file(
     Bun.resolveSync('@napplet/shim/prelude.global', import.meta.dir),
   ).text();
