@@ -6,8 +6,6 @@
 }:
 let
   toolchain = builtins.fromJSON (builtins.readFile ../vendor/toolchain.json);
-  playwrightVersion =
-    (builtins.fromJSON (builtins.readFile ../package.json)).devDependencies."@playwright/test";
   conformanceCli = pkgs.fetchurl {
     url = "https://registry.npmjs.org/@napplet/conformance-cli/-/conformance-cli-0.2.15.tgz";
     hash = "sha256-15ELn4EAbAC1FMIZYepXY8RARRDl5kVg3xmg+6rMaM8=";
@@ -35,10 +33,9 @@ pkgs.runCommand "soyli-conformance-fixture" { } ''
     mkdir -p "$out/node_modules/@napplet/$name"
     tar -xzf "$archive" --strip-components=1 -C "$out/node_modules/@napplet/$name"
   done
-  ln -s ${soyli.passthru.nodeModules}/node_modules/.bun/playwright@${playwrightVersion}/node_modules/playwright "$out/node_modules/playwright"
-  # Bun keeps this dependency beside Playwright in its virtual store. Keep both
-  # at project level so dereferencing this fixture into the VM preserves imports.
-  ln -s ${soyli.passthru.nodeModules}/node_modules/.bun/playwright-core@${playwrightVersion}/node_modules/playwright-core "$out/node_modules/playwright-core"
+  ln -s ${soyli.passthru.nodeModules}/node_modules/playwright "$out/node_modules/playwright"
+  # Keep both at project level so dereferencing this fixture into the offline VM preserves imports.
+  ln -s ${soyli.passthru.nodeModules}/node_modules/playwright-core "$out/node_modules/playwright-core"
   # The project already has its dependencies; soyLI should not run pnpm install.
   touch "$out/node_modules/.modules.yaml"
   cp ${package} "$out/package.json"

@@ -99,21 +99,34 @@ let
       bun install \
         --cpu="*" \
         --os="*" \
+        --linker=hoisted \
         --frozen-lockfile \
         --ignore-scripts \
         --no-progress
 
-      # Normalize store-internal .bin links and the playwright-core-mac-compat
-      # alias link so identical locked dependencies hash reproducibly across hosts.
-      find node_modules/.bun -mindepth 3 -maxdepth 3 -name .bin -type d -exec rm -rf {} +
-
-      playwrightCore=node_modules/.bun/playwright-core@${playwrightVersion}/node_modules/playwright-core
-      if [ ! -f "$playwrightCore/package.json" ]; then
-        echo "soyli: locked playwright-core ${playwrightVersion} is missing from node_modules/.bun" >&2
-        exit 1
+      # Verify hoisted Playwright packages match the pinned version and pin duplicate
+      # .bin links (@playwright/test + playwright, playwright-core + playwright-core-mac-compat)
+      # so fixed-output hashing is deterministic across hosts and rebuilds.
+      for pkg in playwright playwright-core; do
+        if [ ! -f "node_modules/$pkg/package.json" ]; then
+          echo "soyli: locked $pkg ${playwrightVersion} is missing from node_modules" >&2
+          exit 1
+        fi
+      done
+      EXPECTED_PLAYWRIGHT_VERSION="${playwrightVersion}" bun -e '
+        const expected = process.env.EXPECTED_PLAYWRIGHT_VERSION;
+        for (const pkg of ["playwright", "playwright-core"]) {
+          const actual = (await Bun.file("node_modules/" + pkg + "/package.json").json()).version;
+          if (actual !== expected) {
+            console.error("soyli: expected " + pkg + "@" + expected + ", got " + actual);
+            process.exit(1);
+          }
+        }
+      '
+      if [ -d node_modules/.bin ]; then
+        ln -sfn "../@playwright/test/cli.js" node_modules/.bin/playwright
+        ln -sfn "../playwright-core/cli.js" node_modules/.bin/playwright-core
       fi
-      ln -sfn "../playwright-core@${playwrightVersion}/node_modules/playwright-core" \
-        node_modules/.bun/node_modules/playwright-core
 
       runHook postBuild
     '';
@@ -173,8 +186,7 @@ let
       libexec="$out/libexec/soyli"
       mkdir -p "$libexec/lib" "$out/bin" "$out/share/doc/soyli"
       install -m 755 soyli "$libexec/soyli"
-      cp -RL node_modules/.bun/playwright-core@${playwrightVersion}/node_modules/playwright-core \
-        "$libexec/lib/playwright-core"
+      cp -RL node_modules/playwright-core "$libexec/lib/playwright-core"
       cp -RL "$(dirname "$(bun -e 'console.log(require.resolve("ws/package.json"))')")" \
         "$libexec/lib/ws"
       cp LICENSE distribution/NOTICE.txt "$out/share/doc/soyli/"

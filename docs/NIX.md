@@ -76,10 +76,11 @@ The build intentionally fails when nixpkgs drifts from the CLI's pins:
 `playwright-driver` must equal `@playwright/test`. Update the pins and nixpkgs
 together.
 
-`soyli-node-modules` is a fixed-output derivation of `bun install` over
-`package.json`, `bun.lock`, and `patches/`. The build normalizes store-internal
-`.bin` links and the `playwright-core-mac-compat` fallback link so identical
-locked dependencies hash reproducibly across hosts.
+`soyli-node-modules` is a fixed-output derivation of `bun install --linker=hoisted`
+over `package.json`, `bun.lock`, and `patches/`. The build verifies the pinned
+`playwright` and `playwright-core` versions and pins duplicate `.bin` symlinks
+(`playwright` and `playwright-core`) so identical locked dependencies hash
+reproducibly across hosts and rebuilds.
 
 > **Migration note:** After porting `flake.nix` and `nix/*` into `soytec/soyli`
 > or changing dependencies/lockfiles, refresh `nodeModules.outputHash` on a Linux

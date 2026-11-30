@@ -12,7 +12,8 @@
       "original": {
         "owner": "NixOS",
         "ref": "nixos-unstable",
-        "repo": "nixpkgs"
+        "repo": "nixpkgs",
+        "type": "github"
       }
     },
     "root": {
