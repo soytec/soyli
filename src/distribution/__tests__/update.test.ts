@@ -2,7 +2,9 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { compareVersions, parseRelease } from '../update.ts';
+import { compareVersions, parseRelease, releaseRepository, releaseRepositoryId } from '../update.ts';
+import versionFile from '../../../distribution/version.json';
+import installer from '../../../support/install.sh' with { type: 'text' };
 
 const platform = `${process.platform}-${process.arch}`;
 function metadata(version = '99.0.0') {
@@ -23,13 +25,20 @@ test('release selection compares numeric versions and requires complete stable p
   expect(compareVersions('1.0.0', '0.99.0')).toBe(1);
   for (const invalid of ['01.2.3', '1.2.3-beta', '1.2', 'foo'])
     expect(() => compareVersions(invalid, '1.0.0')).toThrow();
+  expect(releaseRepository).toBe('soytec/soyli');
+  expect(releaseRepositoryId).toBe(1429634970);
   expect(parseRelease(metadata()).version).toBe('99.0.0');
-  for (const repository of ['zeSchlausKwab/napplet-soy', 'soytec/napplet-soy']) {
+  for (const repository of ['soytec/soyli', 'soytec/napplet-soy', 'zeSchlausKwab/napplet-soy']) {
     const url = `https://github.com/${repository}/releases/tag/soyli-v99.0.0`;
     expect(parseRelease({ ...metadata(), html_url: url }).url).toBe(url);
   }
   expect(parseRelease({ ...metadata(), html_url: 'https://untrusted.invalid/install' }).url).toBe(
-    'https://github.com/soytec/napplet-soy/releases/tag/soyli-v99.0.0',
+    'https://github.com/soytec/soyli/releases/tag/soyli-v99.0.0',
+  );
+  expect(installer).toContain(`version=${versionFile.version}`);
+  expect(installer).toContain('https://github.com/soytec/soyli/releases/download/soyli-v$version');
+  expect(installer).toContain(
+    'https://github.com/soytec/napplet-soy/releases/download/soyli-v$version',
   );
   for (const invalid of [
     null,
@@ -123,9 +132,9 @@ test('doctor reports GitHub release availability and redacted service failures t
   }
 }, 30000);
 
-test('the real CLI uses the same repository-ID channel before and after ownership transfer', async () => {
+test('the real CLI uses the soytec/soyli repository-ID channel and accepts bridge URLs', async () => {
   const root = await mkdtemp(join(tmpdir(), 'soyli-transfer-discovery-'));
-  let repository = 'zeSchlausKwab/napplet-soy';
+  let repository = 'soytec/napplet-soy';
   let redirect = false;
   let requests = 0;
   const server = Bun.serve({
@@ -148,13 +157,13 @@ test('the real CLI uses the same repository-ID channel before and after ownershi
       `
       const realFetch = globalThis.fetch;
       globalThis.fetch = (url, options) => {
-        if (String(url) !== 'https://api.github.com/repositories/1370998066/releases/latest')
+        if (String(url) !== 'https://api.github.com/repositories/1429634970/releases/latest')
           throw new Error('Unexpected release channel: ' + url);
         return realFetch(${JSON.stringify(server.url.href)}, options);
       };
     `,
     );
-    for (repository of ['zeSchlausKwab/napplet-soy', 'soytec/napplet-soy', 'soytec/napplet-soy']) {
+    for (repository of ['soytec/napplet-soy', 'soytec/soyli', 'soytec/soyli']) {
       const child = Bun.spawn(
         [
           process.execPath,
@@ -187,7 +196,7 @@ test('the real CLI uses the same repository-ID channel before and after ownershi
         expect(result.latest).toBe('99.0.0');
         expect(result.url).toBe(`https://github.com/${repository}/releases/tag/soyli-v99.0.0`);
       }
-      if (repository === 'soytec/napplet-soy') redirect = true;
+      if (repository === 'soytec/soyli') redirect = true;
     }
     expect(requests).toBe(3);
   } finally {

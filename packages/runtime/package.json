@@ -1,0 +1,390 @@
+{
+  "name": "@soytec/runtime",
+  "version": "0.35.0",
+  "description": "Browser-safe NIP-5D napplet playback host, prelude, capability sessions, shell UI components, and shared browser Nostr/CVM helpers.",
+  "type": "module",
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/soytec/soyli.git",
+    "directory": "packages/runtime"
+  },
+  "homepage": "https://github.com/soytec/soyli",
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./action-contracts": {
+      "types": "./dist/action-contracts.d.ts",
+      "default": "./dist/action-contracts.js"
+    },
+    "./action-effects.css": "./dist/action-effects.css",
+    "./action-session": {
+      "types": "./dist/action-session.d.ts",
+      "default": "./dist/action-session.js"
+    },
+    "./app-data": {
+      "types": "./dist/app-data.d.ts",
+      "default": "./dist/app-data.js"
+    },
+    "./app-data-contract": {
+      "types": "./dist/app-data-contract.d.ts",
+      "default": "./dist/app-data-contract.js"
+    },
+    "./app-data-session": {
+      "types": "./dist/app-data-session.d.ts",
+      "default": "./dist/app-data-session.js"
+    },
+    "./appearance": {
+      "types": "./dist/appearance.d.ts",
+      "default": "./dist/appearance.js"
+    },
+    "./appearance.css": "./dist/appearance.css",
+    "./artifact": {
+      "types": "./dist/artifact.d.ts",
+      "default": "./dist/artifact.js"
+    },
+    "./backend-account": {
+      "types": "./dist/backend-account.d.ts",
+      "default": "./dist/backend-account.js"
+    },
+    "./backend-session": {
+      "types": "./dist/backend-session.d.ts",
+      "default": "./dist/backend-session.js"
+    },
+    "./bytes": {
+      "types": "./dist/bytes.d.ts",
+      "default": "./dist/bytes.js"
+    },
+    "./capabilities": {
+      "types": "./dist/capabilities.d.ts",
+      "default": "./dist/capabilities.js"
+    },
+    "./capability-dialog": {
+      "types": "./dist/capability-dialog.d.ts",
+      "default": "./dist/capability-dialog.js"
+    },
+    "./components/appearance-control": {
+      "types": "./dist/components/appearance-control.d.ts",
+      "default": "./dist/components/appearance-control.js"
+    },
+    "./components/file-picker": {
+      "types": "./dist/components/file-picker.d.ts",
+      "default": "./dist/components/file-picker.js"
+    },
+    "./components/media-controls": {
+      "types": "./dist/components/media-controls.d.ts",
+      "default": "./dist/components/media-controls.js"
+    },
+    "./components/multiplayer-settings": {
+      "types": "./dist/components/multiplayer-settings.d.ts",
+      "default": "./dist/components/multiplayer-settings.js"
+    },
+    "./components/settings-panel": {
+      "types": "./dist/components/settings-panel.d.ts",
+      "default": "./dist/components/settings-panel.js"
+    },
+    "./config-schema": {
+      "types": "./dist/config-schema.d.ts",
+      "default": "./dist/config-schema.js"
+    },
+    "./config-session": {
+      "types": "./dist/config-session.d.ts",
+      "default": "./dist/config-session.js"
+    },
+    "./cvm-payment": {
+      "types": "./dist/cvm-payment.d.ts",
+      "default": "./dist/cvm-payment.js"
+    },
+    "./cvm-payment-dialog": {
+      "types": "./dist/cvm-payment-dialog.d.ts",
+      "default": "./dist/cvm-payment-dialog.js"
+    },
+    "./dynamic/contracts": {
+      "types": "./dist/dynamic/contracts.d.ts",
+      "default": "./dist/dynamic/contracts.js"
+    },
+    "./file-downloads": {
+      "types": "./dist/file-downloads.d.ts",
+      "default": "./dist/file-downloads.js"
+    },
+    "./filesystem": {
+      "types": "./dist/filesystem.d.ts",
+      "default": "./dist/filesystem.js"
+    },
+    "./fips-client": {
+      "types": "./dist/fips-client.d.ts",
+      "default": "./dist/fips-client.js"
+    },
+    "./fips/binding": {
+      "types": "./dist/fips/binding.d.ts",
+      "default": "./dist/fips/binding.js"
+    },
+    "./fips/contract": {
+      "types": "./dist/fips/contract.d.ts",
+      "default": "./dist/fips/contract.js"
+    },
+    "./fips/dashboard": {
+      "types": "./dist/fips/dashboard.d.ts",
+      "default": "./dist/fips/dashboard.js"
+    },
+    "./fips/host": {
+      "types": "./dist/fips/host.d.ts",
+      "default": "./dist/fips/host.js"
+    },
+    "./fips/policy": {
+      "types": "./dist/fips/policy.d.ts",
+      "default": "./dist/fips/policy.js"
+    },
+    "./fips/rpc": {
+      "types": "./dist/fips/rpc.d.ts",
+      "default": "./dist/fips/rpc.js"
+    },
+    "./fips/session": {
+      "types": "./dist/fips/session.d.ts",
+      "default": "./dist/fips/session.js"
+    },
+    "./fips/settings": {
+      "types": "./dist/fips/settings.d.ts",
+      "default": "./dist/fips/settings.js"
+    },
+    "./fips/transport": {
+      "types": "./dist/fips/transport.d.ts",
+      "default": "./dist/fips/transport.js"
+    },
+    "./gamepad-session": {
+      "types": "./dist/gamepad-session.d.ts",
+      "default": "./dist/gamepad-session.js"
+    },
+    "./host": {
+      "types": "./dist/host.d.ts",
+      "default": "./dist/host.js"
+    },
+    "./inference-capabilities": {
+      "types": "./dist/inference-capabilities.d.ts",
+      "default": "./dist/inference-capabilities.js"
+    },
+    "./inference-provider": {
+      "types": "./dist/inference-provider.d.ts",
+      "default": "./dist/inference-provider.js"
+    },
+    "./input/gamepad": {
+      "types": "./dist/input/gamepad.d.ts",
+      "default": "./dist/input/gamepad.js"
+    },
+    "./intent-controls": {
+      "types": "./dist/intent-controls.d.ts",
+      "default": "./dist/intent-controls.js"
+    },
+    "./intent-session": {
+      "types": "./dist/intent-session.d.ts",
+      "default": "./dist/intent-session.js"
+    },
+    "./invoice-payment-session": {
+      "types": "./dist/invoice-payment-session.d.ts",
+      "default": "./dist/invoice-payment-session.js"
+    },
+    "./keys-session": {
+      "types": "./dist/keys-session.d.ts",
+      "default": "./dist/keys-session.js"
+    },
+    "./llm-contract": {
+      "types": "./dist/llm-contract.d.ts",
+      "default": "./dist/llm-contract.js"
+    },
+    "./llm-service": {
+      "types": "./dist/llm-service.d.ts",
+      "default": "./dist/llm-service.js"
+    },
+    "./map-contract": {
+      "types": "./dist/map-contract.d.ts",
+      "default": "./dist/map-contract.js"
+    },
+    "./map-publication-session": {
+      "types": "./dist/map-publication-session.d.ts",
+      "default": "./dist/map-publication-session.js"
+    },
+    "./media-session": {
+      "types": "./dist/media-session.d.ts",
+      "default": "./dist/media-session.js"
+    },
+    "./mouse-capture": {
+      "types": "./dist/mouse-capture.d.ts",
+      "default": "./dist/mouse-capture.js"
+    },
+    "./multiplayer-permission": {
+      "types": "./dist/multiplayer-permission.d.ts",
+      "default": "./dist/multiplayer-permission.js"
+    },
+    "./multiplayer/client": {
+      "types": "./dist/multiplayer/client.d.ts",
+      "default": "./dist/multiplayer/client.js"
+    },
+    "./multiplayer/contracts": {
+      "types": "./dist/multiplayer/contracts.d.ts",
+      "default": "./dist/multiplayer/contracts.js"
+    },
+    "./multiplayer/directory": {
+      "types": "./dist/multiplayer/directory.d.ts",
+      "default": "./dist/multiplayer/directory.js"
+    },
+    "./multiplayer/score-data": {
+      "types": "./dist/multiplayer/score-data.d.ts",
+      "default": "./dist/multiplayer/score-data.js"
+    },
+    "./nostr": {
+      "types": "./dist/nostr/nostr.d.ts",
+      "default": "./dist/nostr/nostr.js"
+    },
+    "./nostr/discovery-relays.json": "./dist/nostr/discovery-relays.json",
+    "./nostr/outbox-routing": {
+      "types": "./dist/nostr/outbox-routing.d.ts",
+      "default": "./dist/nostr/outbox-routing.js"
+    },
+    "./nostr/outbox-store": {
+      "types": "./dist/nostr/outbox-store.d.ts",
+      "default": "./dist/nostr/outbox-store.js"
+    },
+    "./nostr/playback": {
+      "types": "./dist/nostr/playback.d.ts",
+      "default": "./dist/nostr/playback.js"
+    },
+    "./nostr/publication-copies": {
+      "types": "./dist/nostr/publication-copies.d.ts",
+      "default": "./dist/nostr/publication-copies.js"
+    },
+    "./nostr/relay-policy": {
+      "types": "./dist/nostr/relay-policy.d.ts",
+      "default": "./dist/nostr/relay-policy.js"
+    },
+    "./nostr/relay-pool": {
+      "types": "./dist/nostr/relay-pool.d.ts",
+      "default": "./dist/nostr/relay-pool.js"
+    },
+    "./outbox-session": {
+      "types": "./dist/outbox-session.d.ts",
+      "default": "./dist/outbox-session.js"
+    },
+    "./playback": {
+      "types": "./dist/playback.d.ts",
+      "default": "./dist/playback.js"
+    },
+    "./prelude": {
+      "types": "./dist/prelude.d.ts",
+      "default": "./dist/prelude.js"
+    },
+    "./resource-limits": {
+      "types": "./dist/resource-limits.d.ts",
+      "default": "./dist/resource-limits.js"
+    },
+    "./resource-mime": {
+      "types": "./dist/resource-mime.d.ts",
+      "default": "./dist/resource-mime.js"
+    },
+    "./revocation": {
+      "types": "./dist/revocation.d.ts",
+      "default": "./dist/revocation.js"
+    },
+    "./shell-ui": {
+      "types": "./dist/shell-ui.d.ts",
+      "default": "./dist/shell-ui.js"
+    },
+    "./shim": {
+      "types": "./dist/shim.d.ts",
+      "default": "./dist/shim.js"
+    },
+    "./storage": {
+      "types": "./dist/storage.d.ts",
+      "default": "./dist/storage.js"
+    },
+    "./upload-session": {
+      "types": "./dist/upload-session.d.ts",
+      "default": "./dist/upload-session.js"
+    },
+    "./webmcp/binding": {
+      "types": "./dist/webmcp/binding.d.ts",
+      "default": "./dist/webmcp/binding.js"
+    },
+    "./webmcp/contract": {
+      "types": "./dist/webmcp/contract.d.ts",
+      "default": "./dist/webmcp/contract.js"
+    },
+    "./webmcp/control": {
+      "types": "./dist/webmcp/control.d.ts",
+      "default": "./dist/webmcp/control.js"
+    },
+    "./webmcp/native": {
+      "types": "./dist/webmcp/native.d.ts",
+      "default": "./dist/webmcp/native.js"
+    },
+    "./webmcp/preference": {
+      "types": "./dist/webmcp/preference.d.ts",
+      "default": "./dist/webmcp/preference.js"
+    },
+    "./webmcp/session": {
+      "types": "./dist/webmcp/session.d.ts",
+      "default": "./dist/webmcp/session.js"
+    },
+    "./webrtc-diagnostics": {
+      "types": "./dist/webrtc-diagnostics.d.ts",
+      "default": "./dist/webrtc-diagnostics.js"
+    },
+    "./webrtc-payload": {
+      "types": "./dist/webrtc-payload.d.ts",
+      "default": "./dist/webrtc-payload.js"
+    },
+    "./webrtc-session": {
+      "types": "./dist/webrtc-session.d.ts",
+      "default": "./dist/webrtc-session.js"
+    },
+    "./work-queue": {
+      "types": "./dist/work-queue.d.ts",
+      "default": "./dist/work-queue.js"
+    }
+  },
+  "dependencies": {
+    "@contextvm/sdk": "0.14.3",
+    "@fips/core": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.56/fips-core-0.0.52.tgz",
+    "@fips/tcp": "https://github.com/mmalmi/fips-tcp/releases/download/fips-tcp-v0.2.4/fips-tcp-0.2.3.tgz",
+    "@fips/transport-websocket": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.54/fips-transport-websocket-0.0.9.tgz",
+    "@hashtree/core": "0.3.2",
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "@napplet/shim": "0.35.0",
+    "@noble/hashes": "2.0.1",
+    "@radix-ui/react-dialog": "1.1.23",
+    "@scure/base": "2.4.0",
+    "@soytec/protocol": "0.35.0",
+    "ajv": "8.20.0",
+    "applesauce-core": "7.0.3",
+    "applesauce-loaders": "7.0.2",
+    "applesauce-relay": "7.0.0",
+    "applesauce-signers": "7.0.1",
+    "ipaddr.js": "2.5.0",
+    "lucide-react": "1.45.0",
+    "nostr-tools": "2.25.2",
+    "qrcode": "1.5.4",
+    "rxjs": "7.8.2",
+    "zod": "4.6.2"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  }
+}

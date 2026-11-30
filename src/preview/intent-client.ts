@@ -5,10 +5,14 @@ import {
   intentDefaultControls,
 } from '#src/runtime/intent-controls.ts';
 import { preparePlayback } from '#src/runtime/playback.ts';
-import { loadArtifact, PLAYER_SANDBOX } from '#src/runtime/artifact.ts';
+import { loadArtifact, PLAYER_ALLOW, PLAYER_SANDBOX } from '#src/runtime/artifact.ts';
 import { nappletPrelude } from '#src/runtime/prelude.ts';
 import { declaredConfig } from '#src/runtime/config-schema.ts';
-import { attachNappletHost, type HostOptions } from '#src/runtime/host.ts';
+import {
+  attachNappletHost,
+  revocationMessage,
+  type HostOptions,
+} from '#src/runtime/host.ts';
 import type { PreviewRevision } from './server.ts';
 
 /** Preview retains source and verified targets in one host-owned workspace. */
@@ -95,7 +99,7 @@ export function previewIntents(options: {
       const frame = document.createElement('iframe');
       frame.title = entry.title ?? 'Intent target';
       frame.sandbox.value = PLAYER_SANDBOX;
-      frame.allow = 'fullscreen';
+      frame.allow = PLAYER_ALLOW;
       frame.referrerPolicy = 'no-referrer';
       frame.style.cssText = 'flex:1;width:100%;border:0';
       frame.srcdoc = html;
@@ -110,6 +114,12 @@ export function previewIntents(options: {
         servers: [...release.servers, ...(base.servers ?? [])],
         declaration,
         intent: { workspace, catalogId: entry.id },
+        revoked: (reason) => {
+          workspace.dropPending(entry.id);
+          targets.delete(entry.id);
+          panel.remove();
+          status.textContent = revocationMessage(reason, 'creator');
+        },
       });
       targets.set(entry.id, { frame, host, panel });
       if (behavior?.focus !== false) frame.focus();

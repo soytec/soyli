@@ -10,11 +10,12 @@ import {
 import { packagedBy, standalone, version } from './environment.ts';
 import installer from '../../support/install.sh' with { type: 'text' };
 
-export const releaseRepository = 'soytec/napplet-soy';
-const previousReleaseRepository = 'zeSchlausKwab/napplet-soy';
-// Repository IDs survive ownership transfers without an API redirect. Keep the
-// update channel tied to this repository until soyLI is extracted separately.
-const releaseRepositoryId = 1370998066;
+export const releaseRepository = 'soytec/soyli';
+const bridgeReleaseRepositories = ['soytec/napplet-soy', 'zeSchlausKwab/napplet-soy'] as const;
+// Repository IDs survive renames and ownership transfers without an API redirect.
+// Verified via `gh api repos/soytec/soyli --jq .id`. Existing <=0.35.0 binaries
+// move onto this channel through the dual-published soyli-v0.36.0 bridge release.
+export const releaseRepositoryId = 1429634970;
 export const releasesUrl = `https://github.com/${releaseRepository}/releases`;
 export const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const platforms = ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'];
@@ -89,10 +90,13 @@ export function parseRelease(data: unknown, platform = `${process.platform}-${pr
       `Release ${latest} is missing the archive or checksum for ${platform}.`,
     );
   const url = `${releasesUrl}/tag/soyli-v${latest}`;
-  const previousUrl = `https://github.com/${previousReleaseRepository}/releases/tag/soyli-v${latest}`;
-  // Display the pre-transfer location while it is still canonical. Never use
+  const bridgeUrls = bridgeReleaseRepositories.map(
+    (repo) => `https://github.com/${repo}/releases/tag/soyli-v${latest}`,
+  );
+  // Display a known canonical or bridge release location when reported. Never use
   // arbitrary metadata URLs as installer sources or recovery links.
-  return { version: latest, url: release.html_url === previousUrl ? previousUrl : url };
+  const reported = typeof release.html_url === 'string' ? release.html_url : '';
+  return { version: latest, url: bridgeUrls.includes(reported) ? reported : url };
 }
 
 export async function latestRelease(signal?: AbortSignal) {

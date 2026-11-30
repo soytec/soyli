@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { help } from '../commands/help.ts';
 
@@ -10,10 +10,14 @@ test('CLI help keeps its formatting when loaded from a focused command module', 
   expect(help).toContain('\nAll commands accept --network public|local and --json.');
 });
 
-test('source imports resolve without package-specific aliases or directories', async () => {
+test('source imports resolve through #src/* and packages/ only holds public publish manifests', async () => {
   const manifest = await Bun.file(resolve(root, 'package.json')).json();
   expect(manifest.imports).toEqual({ '#src/*': './src/*' });
-  expect(existsSync(resolve(root, 'packages'))).toBe(false);
+  expect(readdirSync(resolve(root, 'packages')).sort()).toEqual([
+    'creator',
+    'protocol',
+    'runtime',
+  ]);
   const typescript = new Bun.Transpiler({ loader: 'ts' });
   const tsx = new Bun.Transpiler({ loader: 'tsx' });
   let aliases = 0;

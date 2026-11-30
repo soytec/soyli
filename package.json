@@ -16,17 +16,27 @@
     "typecheck": "bun check",
     "test": "bun test",
     "build": "bun scripts/build.ts",
+    "packages:build": "bun scripts/build-packages.ts",
+    "packages:verify": "bun scripts/verify-packages.ts",
+    "check:nix": "bash scripts/nix-check.sh",
+    "update:nix-hashes": "bash scripts/nix-update-hashes.sh",
     "test:standalone": "bun run build && bun scripts/smoke.ts",
     "check": "bun run --bun tsc --noEmit"
   },
   "dependencies": {
-    "@contextvm/sdk": "0.13.16",
+    "@contextvm/sdk": "0.14.3",
+    "@fips/core": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.56/fips-core-0.0.52.tgz",
+    "@fips/tcp": "https://github.com/mmalmi/fips-tcp/releases/download/fips-tcp-v0.2.4/fips-tcp-0.2.3.tgz",
+    "@fips/transport-websocket": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.54/fips-transport-websocket-0.0.9.tgz",
+    "@hashtree/core": "0.3.2",
     "@jitl/quickjs-singlefile-cjs-release-sync": "0.31.0",
     "@modelcontextprotocol/sdk": "1.30.0",
-    "@napplet/shim": "0.31.0",
+    "@napplet/shim": "0.35.0",
+    "@noble/curves": "2.0.1",
     "@noble/hashes": "2.0.1",
     "@radix-ui/react-dialog": "1.1.23",
     "@scure/base": "2.4.0",
+    "ajv": "8.20.0",
     "applesauce-core": "7.0.3",
     "applesauce-loaders": "7.0.2",
     "applesauce-relay": "7.0.0",
@@ -56,6 +66,6 @@
     "typescript": "7.0.2"
   },
   "patchedDependencies": {
-    "@napplet/shim@0.31.0": "patches/@napplet%2Fshim@0.31.0.patch"
+    "@napplet/shim@0.35.0": "patches/@napplet%2Fshim@0.35.0.patch"
   }
 }

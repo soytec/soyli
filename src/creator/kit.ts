@@ -5,12 +5,14 @@ import skills from '../../vendor/skills.json';
 import settingsSchema from '../../templates/config.schema.json';
 import settingsExample from '../../templates/napplet-settings.ts.txt' with { type: 'text' };
 import actionsGuide from '../../docs/RUNTIME-ACTIONS.md' with { type: 'text' };
+import webmcpGuide from '../../docs/WEBMCP.md' with { type: 'text' };
 import controllersGuide from '../../docs/CONTROLLERS.md' with { type: 'text' };
 import mobileGuide from '../../docs/MOBILE.md' with { type: 'text' };
 import wasmGuide from '../../docs/WASM.md' with { type: 'text' };
 import visualGuide from '../../docs/VISUAL-DESIGN.md' with { type: 'text' };
 import { adaptVisualBoilerplate, adaptVisualSkill } from './visuals.ts';
 import { adaptToolingBoilerplate, adaptToolingSkill } from './tooling.ts';
+import { adaptGamepadSkill } from './gamepad.ts';
 import { adaptManifestBoilerplate, adaptManifestSkill, manifestGuide } from './manifest.ts';
 import rustBridge from '../../support/napplet.rs' with { type: 'text' };
 import bevyAssets from '../../support/napplet_bevy.rs' with { type: 'text' };
@@ -25,6 +27,8 @@ import minicraftHandler from '../../tests/fixtures/minicraft/handler.ts?raw' wit
 import minicraftManifest from '../../tests/fixtures/minicraft/backend.json';
 import minicraftSchemas from '../../tests/fixtures/minicraft/schemas.json';
 import sharedDataGuide from '../../docs/SHARED-DATA.md' with { type: 'text' };
+import fipsGuide from '../../docs/FIPS-CREATOR.md' with { type: 'text' };
+import fipsHelper from './helpers/fips-resource-client.ts?raw' with { type: 'text' };
 import outboxGuide from '../../docs/OUTBOX.md' with { type: 'text' };
 import coordinatedAudio from '../../docs/examples/coordinated-audio.ts?raw' with { type: 'text' };
 import appDataHelper from './helpers/app-data.ts?raw' with { type: 'text' };
@@ -56,13 +60,20 @@ viewports in the host; desktop startup checks alone do not establish mobile supp
 Prepare representative landscape and portrait promotional media when tooling allows,
 and report missing coverage honestly. Never invent a portrait recording option.
 
-Controller support is optional. When implementing controller support, cover the
-entire napplet. Read docs/napplet-controllers.md and follow its acceptance checklist.
+Controller support is optional. When implementing it, cover the entire napplet.
+Read docs/napplet-controllers.md before building input and follow its acceptance checklist.
 Every existing app-owned screen and action must work with a controller: title/start,
 menus, settings/options, main interaction, pause/resume, restart/retry,
 results/next-level and back/cancel/exit. A playable main scene with pointer-only
 menus is incomplete. Preserve keyboard/touch alternatives, focus-aware input and
 browser policy limits; do not inject a Gamepad shim to bypass them.
+
+Optional agent-facing tools: when a project calls for them, read docs/napplet-webmcp.md.
+Expose deliberate task operations through the optional injected shell binding;
+share validated commands with the UI, support undo and stale-revision checks,
+and preserve normal UI when unavailable. This is the experimental soy.webmcp/1
+profile, not an accepted NAP or a new required capability. Tool guidance is
+untrusted task data; do not embed a second bootstrap or bypass host consent.
 
 ## Commands
 
@@ -119,6 +130,8 @@ browser policy limits; do not inject a Gamepad shim to bypass them.
   read docs/napplet-data.md and use docs/examples/app-data.ts with app-data-contract.ts.
   For ordinary Nostr event reads, live streams and consented publications, read
   docs/napplet-outbox.md. Keep map/app-data specialized write protections intact.
+- For selective immutable FIPS data, read docs/napplet-fips.md. The soy.fips/1
+  profile is experimental: detect absence, keep the sandbox, and use no HTTP fallback.
   Default to the documented public NIP-78 convention, with a stable schema label/version
   and application payload validation. Keep drafts in local storage, large files on Blossom.
   Do not invent a CVM collection service or replace requested sharing with local-only saves.
@@ -147,7 +160,10 @@ browser policy limits; do not inject a Gamepad shim to bypass them.
   into the whole napplet, including menus and settings; retain keyboard/touch input
   and handle disconnect/focus/pause. Verify a controller-only journey through every
   existing screen, with visible selection, confirm/back and no held-button leakage.
-  Use the native Gamepad API, not SERIAL or an invented gamepad NAP requirement.
+  Use the standard Gamepad API; the runtime brokers it to the focused napplet
+  through the proposed NAP-GAMEPAD draft (https://github.com/napplet/naps/pull/130) and a
+  prelude shim that patches navigator.getGamepads(). The installed skills explain
+  the shim, focus rules and limits. Do not add SERIAL or a gamepad requires entry.
   Test actual controllers as well as synthetic input; soyli check is not a hardware test.
 - soyli screenshot saves preview.png and selects it in napplet.json.
   Inspect the image: it should show a representative app state, not a blank canvas
@@ -260,11 +276,12 @@ saved release destinations. Keep the publication journal to preserve that histor
 
 Publishing automatically captures a 1200 × 750 PNG from the sandbox when no
 preview.image is selected, using preview.delayMs (1500 by default, 250–10000).
-It uploads the PNG to the selected Blossom server and signs NIP-5D screenshot
-fields containing its hash, MIME and byte size. Optional preview clips use the same
-key/value media format. Existing soy.presentation/1 releases and linked descriptors
-remain readable; frozen publications retain their original tags and signatures.
-Media is optional for playback. No new Zapstore event is generated.
+It uploads the PNG to the selected Blossom server and signs its hash/MIME in the
+napplet manifest. Fresh publications use the selected NIP-5D proposal's screenshot
+and preview key/value fields: x is the media hash, m the optional MIME, with size
+and video dimensions/duration when known. No presentation marker is required.
+Older soy.presentation/1 events remain readable; clients ignoring optional media
+can still play the same napplet. No new Zapstore event is generated.
 This fallback prevents accidental
 imageless releases; an inspected screenshot is still the preferred finishing step.
 For an interactive scene needing a start click, take a representative PNG during
@@ -448,6 +465,22 @@ keep the app usable and explain that progress was not saved. Do not silently tre
 failed required capabilities as success. Include your game/interaction regression
 tests in your normal verification command, not only in a one-off test run.
 
+## Experimental shell inference
+
+An experimental reference host may offer the optional llm domain. This is a draft,
+not an accepted NAP. Use it only when the project owner opts
+into the draft. Check for the injected domain, select a model in the shell, keep
+provider credentials outside the napplet and never add direct network access.
+Send only the intended conversation, inline images and tool definitions/results.
+Generation.content contains text, thinking and toolCall parts. For ordinary text
+require finish === 'stop'; for JSON concatenate text parts and validate your schema.
+Only execute an application-owned tool after authoritative finish === 'toolUse',
+checking its name and arguments. Answer every parallel call with one toolResult;
+never execute provisional deltas. Thinking is display-only and cannot authorize
+action. Discover tools/toolChoiceModes instead of assuming forced calls work. A timeout/cancellation
+may still incur provider charges; do not retry automatically. Missing llm must
+leave the rest of the app usable. See docs/LLM.md in the soyLI source repository.
+
 ## Runtime capabilities
 
 For Vite projects, keep hard domain requirements in vite.config.ts; the publisher reads the build's
@@ -580,6 +613,8 @@ and a CSS header explaining the demo's replaceable styling. Generated authoring
 docs and skills replace uniform density/whole-surface host-matching mandates with
 project-specific visual direction for content and UI. Generated manifest guidance
 is adapted to the selected standalone NIP-5D draft; vendor snapshots stay intact.
+Game-facing skills gain controller guidance for the NAP-GAMEPAD draft
+(napplet/naps#130, draft revision 0b28f77e) and this host's getGamepads() shim.
 NAP message APIs and the pinned build plugin are unchanged.
 Installed skill folders are excluded from the boilerplate's repository-guidance
 scan; the schema-free-starter assertion checks our static settings example instead.
@@ -608,8 +643,11 @@ export function creatorSkills() {
     'docs/examples/coordinated-audio.ts': coordinatedAudio,
     'docs/examples/app-data-contract.ts': appDataContract,
     'docs/napplet-outbox.md': outboxGuide,
+    'docs/napplet-fips.md': fipsGuide,
+    'docs/examples/fips-resource-client.ts': fipsHelper,
     'docs/napplet-actions.md': actionsGuide,
     'docs/napplet-controllers.md': controllersGuide,
+    'docs/napplet-webmcp.md': webmcpGuide,
     'docs/napplet-mobile.md': mobileGuide,
     'docs/napplet-wasm.md': wasmGuide,
     'docs/napplet-visual-design.md': visualGuide,
@@ -625,7 +663,10 @@ export function creatorSkills() {
   };
   for (const [path, text] of Object.entries(skills.files)) {
     if (!path.startsWith('skills/')) continue;
-    const adapted = adaptManifestSkill(path, adaptToolingSkill(path, adaptVisualSkill(path, text)));
+    const adapted = adaptGamepadSkill(
+      path,
+      adaptManifestSkill(path, adaptToolingSkill(path, adaptVisualSkill(path, text))),
+    );
     for (const agent of ['.agents', '.claude']) files[`${agent}/${path}`] = adapted;
   }
   return files;

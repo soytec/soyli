@@ -11,9 +11,9 @@ import { Boards } from './boards.ts';
 import { Rooms } from './rooms.ts';
 import { createMatchmakingServer } from './server.ts';
 import type { BoardDefinition } from './contracts.ts';
-import { DynamicBackends } from '../dynamic/service.ts';
-import { gitSourceLoader } from '../dynamic/build.ts';
-import { productionSandbox } from '../dynamic/sandbox.ts';
+import { DynamicBackends } from '#src/backend/dynamic/service.ts';
+import { gitSourceLoader } from '#src/backend/dynamic/build.ts';
+import { productionSandbox } from '#src/backend/dynamic/sandbox.ts';
 
 export async function backendIdentity(path: string) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
@@ -70,8 +70,8 @@ export async function startBackend(options: {
     creators?: string[] | (() => string[]);
   };
   localModules?: {
-    module: import('../dynamic/contracts.ts').ModuleRef;
-    input: import('../dynamic/build.ts').BuildInput;
+    module: import('#src/backend/dynamic/contracts.ts').ModuleRef;
+    input: import('#src/backend/dynamic/build.ts').BuildInput;
   }[];
 }) {
   const dynamicRequested = Boolean(options.dynamic || options.localModules?.length);
@@ -144,6 +144,7 @@ export async function startBackend(options: {
     throw error;
   }
   const server = createMatchmakingServer(undefined, {
+    provider: pubkey,
     dynamic,
     boards,
     rooms: new Rooms(Date.now, 1000, options.maxPeers ?? 8),
@@ -175,6 +176,14 @@ export async function startBackend(options: {
       },
     })),
   }));
+  transport.addListToolsAnnouncementTagsProducer(({ tools }) =>
+    tools.length
+      ? [
+          ...tools.map((tool) => ['i', computeCommonSchemaHash(tool), tool.name]),
+          ['k', 'io.contextvm/common-schema'],
+        ]
+      : [],
+  );
   try {
     await server.connect(transport);
   } catch (error) {

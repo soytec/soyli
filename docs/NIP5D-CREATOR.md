@@ -2,10 +2,8 @@
 
 Fresh `soyli publish` and playable proposal previews use the standalone NIP-5D
 manifest from [dskvr/nips PR #7 at 4d0fb2e](https://github.com/dskvr/nips/blob/4d0fb2e9fa1fdca71be09b17a4c5f382fbca5d51/5D.md).
-The presentation media and source fields now follow [NIP-5D PR #2303 at
-c041f84](https://github.com/dskvr/nips/blob/c041f84667c1781c3c1d5bfbd970943131b38cc9/5D.md).
-The installed SDK, shim and Vite plugin keep their separately recorded pins; this
-media migration does not claim the later runtime transport changes are implemented.
+PR #7 merged at this revision on 2026-10-04; its unchanged head was verified on
+2026-10-05. The installed SDK, shim and Vite plugin keep their separately recorded pins.
 
 Edit `napplet.json`, use `soyli project show` / `soyli project set metadata.json`,
 or open **Capabilities and discovery** in `soyli dev`. These edits are ordinary
@@ -17,7 +15,7 @@ does not build, sign or publish its own deployment event.
   "description": "Draw a racetrack and race your friends' creations.",
   "requires": ["storage"],
   "optionalDomains": ["theme", "identity"],
-  "archetypes": ["track", "editor"],
+  "archetypes": ["game", "track", "editor"],
   "intents": [{ "intent": "napplet:track/edit", "parameters": ["track", "mode"] }],
   "icon": { "file": "assets/track-icon.png", "mime": "image/png" }
 }
@@ -42,30 +40,13 @@ For example, this complete `metadata.json` works with `soyli project set metadat
   "topics": ["racing", "editor"],
   "requires": ["storage"],
   "optionalDomains": ["theme", "identity"],
-  "archetypes": ["track", "editor"],
+  "archetypes": ["game", "track", "editor"],
   "intents": [{ "intent": "napplet:track/edit", "parameters": ["track", "mode"] }]
 }
 ```
 
 Use the project's actual name, license and other metadata. Omitting optional
 fields preserves them; use empty lists or `"icon": null` to clear them.
-
-## Choosing archetypes for discovery
-
-When a napplet has a recognizable purpose, add its role to the optional
-`archetypes` array in `napplet.json`. For example, a racing game could use
-`"archetypes": ["game"]` and `"topics": ["racing", "arcade"]`. The publisher
-writes one `["z", "game"]` tag and separate `t` tags for those topics.
-Keep existing topic tags when adding a role. A napplet can advertise several
-roles it actually serves, or omit archetypes entirely.
-
-Consult the [archetype field guide](https://archetypes.napplet.run/) when
-choosing a name. It reports spellings observed on public relays. Reuse an
-existing spelling when it fits (for example, `text-editor`); otherwise choose
-a descriptive new name. The field guide is optional and publishing works
-without contacting it. Its suggested synonyms are not interchangeable IDs.
-Only declare an accepted intent when the app implements that action. For example,
-a `game` archetype alone promises neither multiplayer nor a join handler.
 
 ## What gets published
 
@@ -92,6 +73,13 @@ domains essential to the core experience. Missing optional domains must degrade
 gracefully. Declarations never grant access: inspect `window.napplet.<domain>`
 and handle the host's actual operation results.
 
+Do not bundle `@napplet/shim` or post to `window.parent` yourself. The host's
+bootstrap hands a private MessagePort to the shell before your scripts run, and all
+NAP traffic uses it. Under NIP-5D, any other window-level message, a second
+handoff, a reload or a navigation away stops the napplet. `soyli check` reports this
+as `NAPPLET_REVOKED` with the cause. The bootstrap also removes the `RTC*`
+constructors; use the injected `window.napplet.webrtc` domain for peer connections.
+
 Archetypes are descriptive labels, not privileges or categories enforced by the
 host. An intent is a queryless convention identity, such as `napplet:track/edit`;
 the `parameters` list advertises names, not embedded payload values. Advertise
@@ -107,31 +95,11 @@ back without blocking playback. SVG icons are not supported.
 
 Fresh soyLI publications put screenshots and preview clips directly on the signed
 current manifest and, when `publish --snapshot` is requested, its snapshot. They
-use NIP-92-style fields in NIP-5D `screenshot` and `preview` tags, with no
-`presentation` marker or new Zapstore kind-32267 descriptor:
-
-```json
-[
-  ["screenshot", "x <sha256>", "m image/png", "size 184320"],
-  ["preview", "x <sha256>", "m video/webm", "dim 960x600", "size 524288", "duration 8.5"],
-  ["source-archive", "https://blossom.example/<sha256>", "<sha256>", "application/x-tar"]
-]
-```
-
-Publishing still selects one PNG cover and at most one WebM clip. The PNG is
-limited to 5 MiB and 4096 × 4096 pixels; clips retain their existing 5 MiB,
-1200 × 750 and 12-second limits. Screenshot dimensions are not recorded, so the
-recommended `dim` field is omitted. Local HTTP publication retains the legacy
-two-element `source-archive`; the standard archive form requires HTTPS.
-
-Readers retain up to eight usable standard or legacy screenshots in order. A missing,
-malformed or repeated optional MIME field does not hide a valid hash reference;
-media consumers must verify the fetched bytes and supported format before display.
-Explicit unsupported formats are skipped. Multiple `preview` tags disable the clip.
-Legacy `soy.presentation/1` media and linked descriptors remain readable, and
-frozen publication jobs keep their original tags and signatures when resumed.
-Optional presentation or source metadata never becomes a playback requirement.
-
+use the optional downstream `soy.presentation/1` convention and no longer create
+Zapstore kind-32267 descriptors. The selected PR revision does not
+define these fields; they are explicitly a Soy extension pending upstream agreement,
+never a playback requirement. Existing descriptors remain readable. See the
+[exact media tags and limits](https://github.com/zeSchlausKwab/napplet-soy/blob/main/docs/PREVIEWS.md#direct-manifest-presentation--2026-10-06-source).
 Capture representative gameplay or interaction, including useful mobile presentation
 assets where supported.
 
@@ -199,3 +167,25 @@ current `/n/` link; a superseded `/r/` revision cannot replace a newer release.
 Immutable snapshots are deliberately not converted: their new independent
 identity would not preserve the old thread/storage. Old links remain playable
 through the legacy reader without any migration.
+
+## Choosing archetypes for discovery
+
+When a napplet has a recognizable purpose, add its role to the optional
+`archetypes` array in `napplet.json`. For example, a racing game could use
+`"archetypes": ["game"]` and `"topics": ["racing", "arcade"]`. The publisher
+writes one `["z", "game"]` tag and separate `t` tags for those topics.
+Keep existing topic tags when adding a role. A napplet can advertise several
+roles it actually serves, or omit archetypes entirely.
+
+Consult the [archetype field guide](https://archetypes.napplet.run/) when
+choosing a name. It reports spellings observed on public relays. Reuse an
+existing spelling when it fits (for example, `text-editor`); otherwise choose
+a descriptive new name. The field guide is optional and publishing works
+without contacting it. Its suggested synonyms are not interchangeable IDs.
+Only declare an accepted intent when the app implements that action. For example,
+a `game` archetype alone promises neither multiplayer nor a join handler.
+
+The [selected NIP-5D amendment](https://github.com/dskvr/nips/blob/f60550c3409d6d81a875088ec83e660571e10504/5D.md#shell-handlers)
+adds optional NIP-89 shell handler advertisements. A shell's bare `N` tags
+are hints, never grants. Napplet projects do not publish these tags. A missing
+handler advertisement must not change playback.

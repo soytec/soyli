@@ -1,0 +1,297 @@
+name: Publish @soytec npm packages
+
+on:
+  push:
+    tags:
+      - 'soyli-v*'
+      - 'packages-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run npm publish --dry-run without publishing to npmjs.org'
+        required: false
+        type: boolean
+        default: true
+      dist_tag:
+        description: 'npm dist-tag to publish under'
+        required: false
+        type: choice
+        default: 'latest'
+        options:
+          - latest
+          - next
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soyli-packages-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'soytec/soyli'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.guardrails.outputs.version }}
+      dry_run: ${{ steps.guardrails.outputs.dry_run }}
+      dist_tag: ${{ steps.guardrails.outputs.dist_tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: '.bun-version'
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck and verify @soytec packages (pinned Bun)
+        run: |
+          bun check
+          bun run packages:verify
+
+      - name: Verify release version, manifest metadata, and ref guardrails
+        id: guardrails
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          DRY_RUN_INPUT: ${{ inputs.dry_run }}
+          DIST_TAG_INPUT: ${{ inputs.dist_tag }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(bun -e 'console.log((await Bun.file("distribution/version.json").json()).version)')
+          VERSION="${version}" bun -e '
+            const expectedVersion = process.env.VERSION;
+            if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/.test(expectedVersion)) {
+              throw new Error(`Invalid release version in distribution/version.json: ${expectedVersion}`);
+            }
+            for (const pkg of ["protocol", "runtime", "creator"]) {
+              const manifest = await Bun.file(`packages/${pkg}/package.json`).json();
+              if (manifest.version !== expectedVersion) {
+                throw new Error(`packages/${pkg}/package.json version (${manifest.version}) != distribution/version.json (${expectedVersion})`);
+              }
+              if (manifest.publishConfig?.access !== "public") {
+                throw new Error(`packages/${pkg}/package.json must set publishConfig.access = "public"`);
+              }
+              if (manifest.repository?.url !== "https://github.com/soytec/soyli.git" || manifest.repository?.directory !== `packages/${pkg}`) {
+                throw new Error(`packages/${pkg}/package.json repository metadata does not match soytec/soyli provenance requirements`);
+              }
+              for (const section of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+                for (const [dep, spec] of Object.entries(manifest[section] ?? {})) {
+                  if (/^(file|workspace|link|portal):/.test(String(spec))) {
+                    throw new Error(`packages/${pkg}/package.json has unpublishable ${section}.${dep}: ${spec}`);
+                  }
+                }
+              }
+            }
+          '
+          if ! git diff --quiet -- packages/*/package.json; then
+            echo "packages/*/package.json drifted from distribution/version.json (${version}); commit synced manifests before publishing." >&2
+            git diff -- packages/*/package.json >&2
+            exit 1
+          fi
+
+          expected_soyli="refs/tags/soyli-v${version}"
+          expected_pkgs="refs/tags/packages-v${version}"
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            dry_run="false"
+            if [[ "${version}" == *-* ]]; then
+              dist_tag="next"
+            else
+              dist_tag="latest"
+            fi
+            if [[ "${GITHUB_REF}" != "${expected_soyli}" && "${GITHUB_REF}" != "${expected_pkgs}" ]]; then
+              echo "Tag ${GITHUB_REF} does not match distribution/version.json (${version})" >&2
+              exit 1
+            fi
+          else
+            dry_run="${DRY_RUN_INPUT:-true}"
+            dist_tag="${DIST_TAG_INPUT:-latest}"
+          fi
+
+          if [[ ! "${dist_tag}" =~ ^[a-z][a-z0-9._-]*$ ]]; then
+            echo "Invalid npm dist-tag: ${dist_tag}" >&2
+            exit 1
+          fi
+          if [[ "${version}" == *-* && "${dist_tag}" == "latest" ]]; then
+            echo "Refusing to publish prerelease version ${version} under dist-tag latest; use next." >&2
+            exit 1
+          fi
+          if [[ "${dry_run}" != "true" ]]; then
+            if [[ "${REPO_NAME}" != "soytec/soyli" ]]; then
+              echo "Refusing live publish from repository ${REPO_NAME} (expected soytec/soyli)" >&2
+              exit 1
+            fi
+            if [[ "${GITHUB_REF}" != "refs/heads/main" && "${GITHUB_REF}" != "${expected_soyli}" && "${GITHUB_REF}" != "${expected_pkgs}" ]]; then
+              echo "Refusing live publish from ref ${GITHUB_REF} (allowed: refs/heads/main, ${expected_soyli}, ${expected_pkgs})" >&2
+              exit 1
+            fi
+          fi
+
+          {
+            echo "version=${version}"
+            echo "dry_run=${dry_run}"
+            echo "dist_tag=${dist_tag}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Switch to Bun 1.3.8 for legacy-x64 compatibility check
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.3.8'
+
+      - name: Verify @soytec packages under Bun 1.3.8
+        run: |
+          set -euo pipefail
+          actual=$(bun --version)
+          if [[ "${actual}" != "1.3.8" ]]; then
+            echo "Expected Bun 1.3.8, got ${actual}" >&2
+            exit 1
+          fi
+          bun run packages:verify
+
+      - name: Pack verified @soytec tarballs and checksums
+        env:
+          VERSION: ${{ steps.guardrails.outputs.version }}
+        run: |
+          set -euo pipefail
+          dest="${PWD}/.local/npm-packages"
+          rm -rf "${dest}"
+          mkdir -p "${dest}"
+          for pkg in protocol runtime creator; do
+            (cd "packages/${pkg}" && bun pm pack --destination "${dest}" --quiet)
+          done
+          (
+            cd "${dest}"
+            sha256sum \
+              "soytec-protocol-${VERSION}.tgz" \
+              "soytec-runtime-${VERSION}.tgz" \
+              "soytec-creator-${VERSION}.tgz" > SHA256SUMS
+          )
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: soytec-npm-packages-${{ steps.guardrails.outputs.version }}
+          path: .local/npm-packages
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'soytec/soyli'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download verified @soytec tarballs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: soytec-npm-packages-${{ needs.verify.outputs.version }}
+          path: .local/npm-packages
+
+      - name: Verify tarball checksums
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd .local/npm-packages
+          sha256sum -c SHA256SUMS
+          for pkg in protocol runtime creator; do
+            test -f "soytec-${pkg}-${VERSION}.tgz"
+          done
+
+      - name: Setup Node.js 24 (npm 11+ for OIDC trusted publishing)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          # Omit registry-url so setup-node does not write an empty _authToken
+          # placeholder into .npmrc that could interfere with npm OIDC exchange.
+
+      - name: Verify npm supports OIDC trusted publishing (>= 11.5.1)
+        run: |
+          set -euo pipefail
+          node --version
+          npm_version=$(npm --version)
+          echo "npm ${npm_version}"
+          NPM_VERSION="${npm_version}" node -e '
+            const [maj, min, pat] = process.env.NPM_VERSION.split(".").map((n) => Number.parseInt(n, 10));
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && pat >= 1)));
+            if (!ok) {
+              console.error(`npm >= 11.5.1 is required for OIDC trusted publishing; got ${process.env.NPM_VERSION}`);
+              process.exit(1);
+            }
+          '
+
+      - name: Publish @soytec/protocol, @soytec/runtime, and @soytec/creator to npmjs.org
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          DRY_RUN: ${{ needs.verify.outputs.dry_run }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          REPO_NAME: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          expected_soyli="refs/tags/soyli-v${VERSION}"
+          expected_pkgs="refs/tags/packages-v${VERSION}"
+          if [[ ! "${DIST_TAG}" =~ ^[a-z][a-z0-9._-]*$ ]]; then
+            echo "Invalid npm dist-tag: ${DIST_TAG}" >&2
+            exit 1
+          fi
+          if [[ "${VERSION}" == *-* && "${DIST_TAG}" == "latest" ]]; then
+            echo "Refusing to publish prerelease version ${VERSION} under dist-tag latest; use next." >&2
+            exit 1
+          fi
+          if [[ "${DRY_RUN}" != "true" ]]; then
+            if [[ "${REPO_NAME}" != "soytec/soyli" ]]; then
+              echo "Refusing live publish from repository ${REPO_NAME} (expected soytec/soyli)" >&2
+              exit 1
+            fi
+            if [[ "${EVENT_NAME}" == "push" && "${GITHUB_REF}" != "${expected_soyli}" && "${GITHUB_REF}" != "${expected_pkgs}" ]]; then
+              echo "Tag ${GITHUB_REF} does not match ${VERSION}" >&2
+              exit 1
+            fi
+            if [[ "${GITHUB_REF}" != "refs/heads/main" && "${GITHUB_REF}" != "${expected_soyli}" && "${GITHUB_REF}" != "${expected_pkgs}" ]]; then
+              echo "Refusing live publish from ref ${GITHUB_REF} (allowed: refs/heads/main, ${expected_soyli}, ${expected_pkgs})" >&2
+              exit 1
+            fi
+          fi
+
+          # Publish in dependency order: protocol -> runtime -> creator.
+          for pkg in protocol runtime creator; do
+            name="@soytec/${pkg}"
+            tarball=".local/npm-packages/soytec-${pkg}-${VERSION}.tgz"
+
+            published=$(npm view "${name}@${VERSION}" version --registry https://registry.npmjs.org 2>/dev/null || true)
+            if [[ "${DRY_RUN}" == "true" ]]; then
+              if [[ "${published}" == "${VERSION}" ]]; then
+                echo "Note: ${name}@${VERSION} is already published on npmjs.org"
+              fi
+              echo "Dry-run publishing ${name}@${VERSION} from ${tarball} (tag=${DIST_TAG})..."
+              npm publish "${tarball}" \
+                --dry-run \
+                --access public \
+                --registry https://registry.npmjs.org \
+                --tag "${DIST_TAG}"
+            else
+              if [[ "${published}" == "${VERSION}" ]]; then
+                echo "Skipping ${name}@${VERSION}: already published on npmjs.org"
+                continue
+              fi
+              echo "Publishing ${name}@${VERSION} from ${tarball} with OIDC provenance (tag=${DIST_TAG})..."
+              npm publish "${tarball}" \
+                --provenance \
+                --access public \
+                --registry https://registry.npmjs.org \
+                --tag "${DIST_TAG}"
+            fi
+          done

@@ -1,13 +1,23 @@
+import { entryRef, joinConvention } from '#src/backend/multiplayer/directory.ts';
+import { presentShellDialog } from '#src/runtime/shell-ui.ts';
+import { fileDownloads } from '#src/runtime/file-downloads.ts';
+import { inferenceService } from '#src/runtime/llm-service.ts';
+import { ConnectionsDialog } from './inference/connections-ui.tsx';
+import type { ConnectionState } from './inference/connections-model.ts';
 import { previewIntents } from './intent-client.ts';
 import { AppearanceControl } from '#src/runtime/components/appearance-control.tsx';
 import { shellTheme } from '#src/runtime/appearance.ts';
 import type { ExtensionSigner } from 'applesauce-signers';
 import { setupManager } from './manager-client.ts';
 import shim from '@napplet/shim/prelude.global?raw';
-import { loadArtifact, PLAYER_SANDBOX } from '#src/runtime/artifact.ts';
+import { loadArtifact, PLAYER_ALLOW, PLAYER_SANDBOX } from '#src/runtime/artifact.ts';
 import { nappletPrelude } from '#src/runtime/prelude.ts';
 import { missingDomains } from '#src/runtime/capabilities.ts';
-import { attachNappletHost, type HostPrompt } from '#src/runtime/host.ts';
+import {
+  attachNappletHost,
+  revocationMessage,
+  type HostPrompt,
+} from '#src/runtime/host.ts';
 import type { ExportFile } from '#src/runtime/filesystem.ts';
 import type { PreviewRevision } from './server.ts';
 import { setupListing } from './listing-client.ts';
@@ -15,13 +25,60 @@ import { setupDiagnostics } from './diagnostics.ts';
 import { setupControllers } from './controllers.ts';
 import { createRoot } from 'react-dom/client';
 import { createElement } from 'react';
+import { AgentToolsControl } from '#src/runtime/webmcp/control.tsx';
 import { SettingsControl } from '#src/runtime/components/settings-panel.tsx';
 import { MediaControls } from '#src/runtime/components/media-controls.tsx';
 import { declaredConfig } from '#src/runtime/config-schema.ts';
+import { FipsSettings } from '#src/runtime/fips/settings.tsx';
 import { MultiplayerSettings } from '#src/runtime/components/multiplayer-settings.tsx';
 
 createRoot(document.querySelector('#appearance')!).render(createElement(AppearanceControl));
 
+const inferenceApi = async <T>(path: string, body?: unknown): Promise<T> => {
+  const response = await fetch('/inference/' + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: {
+      'X-Soyli-Token': document.querySelector<HTMLMetaElement>('meta[name="soyli-token"]')!.content,
+      'Content-Type': 'application/json',
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error ?? 'Inference settings unavailable.');
+  return result;
+};
+const inferenceRootNode = document.createElement('div');
+document.body.append(inferenceRootNode);
+const inferenceRoot = createRoot(inferenceRootNode);
+const openInference = async () => {
+  try {
+    const state = await inferenceApi<{ connections: ConnectionState }>('state');
+    inferenceRoot.render(
+      createElement(ConnectionsDialog, {
+        state: state.connections,
+        busy: false,
+        api: inferenceApi,
+        refresh: openInference,
+        close: () => inferenceRoot.render(null),
+      }),
+    );
+  } catch (error) {
+    window.alert(error instanceof Error ? error.message : 'Could not open AI connections.');
+  }
+};
+const inferenceButton = document.createElement('button');
+inferenceButton.textContent = 'AI connections';
+inferenceButton.onclick = () => {
+  void openInference();
+};
+document.querySelector('header')?.append(inferenceButton);
+const llm = inferenceService(
+  inferenceApi,
+  () => {
+    void openInference();
+  },
+  'Local soyLI service',
+);
 const stage = document.querySelector<HTMLElement>('#stage')!;
 const status = document.querySelector<HTMLElement>('#status')!;
 const dialog = document.querySelector<HTMLDialogElement>('#prompt')!;
@@ -31,10 +88,15 @@ const cancel = document.querySelector<HTMLButtonElement>('#cancel')!;
 const later = document.querySelector<HTMLButtonElement>('#later')!;
 const link = document.querySelector<HTMLAnchorElement>('#open-link')!;
 const exports = document.querySelector<HTMLElement>('#files')!;
+const toolsSlot = document.createElement('span');
+document.querySelector('#settings')!.before(toolsSlot);
+const toolsRoot = createRoot(toolsSlot);
 const settingsRoot = createRoot(document.querySelector('#settings')!);
 const mediaRoot = createRoot(document.querySelector('#media')!);
 const networkRoot = createRoot(document.querySelector('#network-settings')!);
-networkRoot.render(createElement(MultiplayerSettings));
+networkRoot.render(
+  createElement('div', null, createElement(MultiplayerSettings), createElement(FipsSettings)),
+);
 let settingsOpen = false;
 function settingsChanged(open: boolean) {
   settingsOpen = open;
@@ -43,7 +105,7 @@ function settingsChanged(open: boolean) {
 let host: ReturnType<typeof attachNappletHost> | undefined;
 let frame: HTMLIFrameElement | undefined;
 let choice: HostPrompt | null = null;
-let urls: string[] = [];
+
 let loaded = '';
 let pubkey: string | null = null;
 let viewerSigner: ExtensionSigner | undefined;
@@ -53,6 +115,7 @@ const intents = previewIntents({
   signal: lifetime.signal,
   sourceFrame: () => frame,
   hostOptions: () => ({
+    llm,
     theme: shellTheme,
     relays: previewInfo?.relays ?? [],
     servers: previewInfo?.servers ?? [],
@@ -89,6 +152,7 @@ detail.style.overflowWrap = 'anywhere';
 detail.style.maxHeight = '50vh';
 detail.style.overflowY = 'auto';
 filePicker.onchange = () => choice?.selectFiles?.(Array.from(filePicker.files ?? []));
+let closePrompt: (() => void) | undefined;
 function showPrompt(prompt: HostPrompt | null) {
   choice = prompt;
   filePicker.value = '';
@@ -99,12 +163,13 @@ function showPrompt(prompt: HostPrompt | null) {
   else filePicker.removeAttribute('webkitdirectory');
   if (frame) frame.inert = prompt !== null || settingsOpen;
   if (!prompt) {
-    dialog.close();
+    closePrompt?.();
+    closePrompt = undefined;
     return;
   }
   detail.textContent =
     prompt.kind === 'save'
-      ? `Save ${prompt.value}? It will appear below for download.`
+      ? `Save ${prompt.value}? A Download button will appear when the napplet writes the file.`
       : prompt.value;
   confirm.hidden = prompt.kind === 'link' || prompt.kind === 'files';
   confirm.textContent =
@@ -123,7 +188,7 @@ function showPrompt(prompt: HostPrompt | null) {
   later.hidden = prompt.kind !== 'multiplayer';
   link.hidden = prompt.kind !== 'link';
   if (prompt.kind === 'link') link.href = prompt.value;
-  if (!dialog.open) dialog.showModal();
+  closePrompt ??= presentShellDialog(dialog);
   cancel.focus();
 }
 confirm.onclick = () => choice?.answer(true);
@@ -135,20 +200,12 @@ dialog.oncancel = (event) => {
   choice?.dismiss();
 };
 
+const downloads = fileDownloads(exports);
 function showFiles(files: ExportFile[]) {
-  urls.forEach((url) => URL.revokeObjectURL(url));
-  urls = [];
-  exports.replaceChildren(
-    ...files.map((file) => {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(file.blob);
-      urls.push(a.href);
-      a.download = file.name.split('/').pop()!;
-      a.textContent = `${file.name} ↓`;
-      return a;
-    }),
-  );
+  downloads.update(files);
 }
+window.addEventListener('pagehide', () => downloads.close());
+
 const connect = document.querySelector<HTMLButtonElement>('#connect')!;
 connect.onclick = async () => {
   connect.disabled = true;
@@ -194,6 +251,7 @@ async function refresh() {
     stage.replaceChildren();
     frame = undefined;
     loaded = info.id;
+    delete document.documentElement.dataset.nappletRevoked;
     status.textContent = 'Verifying preview…';
     const missing = missingDomains(info.requires);
     if (missing.length) throw new Error(`Unsupported required capabilities: ${missing.join(', ')}`);
@@ -203,7 +261,7 @@ async function refresh() {
       lifetime.signal,
       (verifiedHtml) => {
         declaration = declaredConfig(verifiedHtml);
-        return nappletPrelude(shim, declaration);
+        return nappletPrelude(shim, declaration, undefined, true);
       },
       {
         localUrl: new URL(`artifacts/${info.artifactHash}`, location.href).href,
@@ -213,20 +271,50 @@ async function refresh() {
     frame = document.createElement('iframe');
     frame.title = 'Your napplet';
     frame.sandbox.value = PLAYER_SANDBOX;
-    frame.allow = 'fullscreen';
+    frame.allow = PLAYER_ALLOW;
     frame.referrerPolicy = 'no-referrer';
     frame.srcdoc = doc;
     // Attach before the child's bootstrap can post shell.ready.
     stage.replaceChildren(frame);
     host = attachNappletHost({
+      mouseSurface: frame.parentElement ?? undefined,
+      llm,
       intent: { workspace: intents.workspace, catalogId: info.intentCatalogId },
       theme: shellTheme,
       backend: info.backend,
+      roomEntry: (() => {
+        const q = new URLSearchParams(location.search);
+        if (
+          !info.backend ||
+          !info.gameAddress ||
+          !info.intentTags.some((t) => t[0] === 'z' && t[1] === 'game') ||
+          !info.intentTags.some((t) => t[0] === 'i' && t[1] === joinConvention) ||
+          info.backend.pubkey !== q.get('provider')
+        )
+          return;
+        const ref = entryRef.safeParse({
+          version: 1,
+          provider: info.backend.pubkey,
+          room: q.get('room'),
+          protocol: q.get('protocol'),
+          napplet: info.gameAddress,
+        });
+        return ref.success ? ref.data : undefined;
+      })(),
       backendIdentity: info.backendIdentity,
       backendAliases: info.backendAliases,
       media: (session) =>
         mediaRoot.render(session ? createElement(MediaControls, { media: session }) : null),
       frame,
+      // NIP-5D replacement evidence. Do not reload automatically: a self-navigating
+      // napplet must not drive a reload loop. Saving or Reload creates a fresh frame.
+      revoked: (reason) => {
+        host = undefined;
+        frame = undefined;
+        stage.replaceChildren();
+        document.documentElement.dataset.nappletRevoked = reason;
+        status.textContent = revocationMessage(reason, 'creator');
+      },
       identity: info.hostIdentity,
       manifestId: info.id,
       relays: info.relays,
@@ -245,6 +333,7 @@ async function refresh() {
       prompt: showPrompt,
       files: showFiles,
       declaration,
+      agentTools: (session) => toolsRoot.render(createElement(AgentToolsControl, { session })),
       configuration: (session) =>
         settingsRoot.render(
           session
@@ -272,6 +361,7 @@ async function refresh() {
 window.addEventListener('pagehide', () => {
   lifetime.abort();
   host?.close();
+  toolsRoot.unmount();
   settingsRoot.unmount();
   mediaRoot.unmount();
   networkRoot.unmount();

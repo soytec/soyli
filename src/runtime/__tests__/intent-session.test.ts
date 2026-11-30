@@ -1,230 +1,358 @@
 import { expect, test } from 'bun:test';
-import { attachNappletHost } from '../host.ts';
-import { IntentWorkspace } from '../intent-session.ts';
-
-test('bound host replies with official invoke result and cold delivery follows target shell init', async () => {
-  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window'),
-    originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  const listeners = new Set<(event: MessageEvent) => void>();
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      addEventListener(type: string, handler: (event: MessageEvent) => void) {
-        if (type === 'message') listeners.add(handler);
-      },
-      removeEventListener(type: string, handler: (event: MessageEvent) => void) {
-        if (type === 'message') listeners.delete(handler);
-      },
-    },
-  });
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
-  const workspace = new IntentWorkspace({ choose: async () => null, launch: async () => {} });
-  workspace.register({ id: 'attested-source', contracts: [] });
-  workspace.register({
-    id: 'editor',
-    contracts: [{ convention: 'napplet:black-site/map-edit', params: ['address'] }],
-  });
-  const sentSource: Record<string, unknown>[] = [],
-    sentTarget: Record<string, unknown>[] = [];
-  const source = { postMessage: (message: Record<string, unknown>) => sentSource.push(message) },
-    target = { postMessage: (message: Record<string, unknown>) => sentTarget.push(message) };
-  const make = (endpoint: typeof source, id: string) =>
-    attachNappletHost({
-      frame: { contentWindow: endpoint } as unknown as HTMLIFrameElement,
-      identity: id,
-      manifestId: 'a'.repeat(64),
-      relays: [],
-      pubkey: null,
-      prompt: () => {},
-      files: () => {},
-      intent: { workspace, catalogId: id },
-    });
-  const deliver = (endpoint: typeof source, data: Record<string, unknown>) => {
-    for (const listener of listeners)
-      listener({ source: endpoint, origin: 'null', data } as unknown as MessageEvent);
-  };
-  let sourceHost: ReturnType<typeof attachNappletHost> | undefined,
-    targetHost: ReturnType<typeof attachNappletHost> | undefined;
-  try {
-    sourceHost = make(source, 'attested-source');
-    deliver(source, { type: 'shell.ready' });
-    deliver(source, {
-      type: 'intent.invoke',
-      id: 'call',
-      request: {
-        archetype: 'black-site',
-        action: 'map-edit',
-        convention: 'napplet:black-site/map-edit',
-        payload: { address: 'one' },
-        sender: 'forged',
-      },
-    });
-    await Bun.sleep(5);
-    expect(sentSource.at(-1)).toEqual({
-      type: 'intent.invoke.result',
-      id: 'call',
-      result: {
-        ok: true,
-        archetype: 'black-site',
-        action: 'map-edit',
-        convention: 'napplet:black-site/map-edit',
-        handler: 'editor',
-      },
-    });
-    sourceHost.close();
-    targetHost = make(target, 'editor');
-    expect(sentTarget).toEqual([]);
-    deliver(target, { type: 'shell.ready' });
-    expect(sentTarget.map((m) => m.type)).toEqual([
-      'shell.init',
-      'intent.deliver',
-      'keys.bindings',
-    ]);
-    expect(sentTarget.find((message) => message.type === 'intent.deliver')).toEqual({
-      type: 'intent.deliver',
-      delivery: {
-        sender: 'attested-source',
-        archetype: 'black-site',
-        action: 'map-edit',
-        convention: 'napplet:black-site/map-edit',
-        payload: { address: 'one' },
-      },
-    });
-  } finally {
-    sourceHost?.close();
-    targetHost?.close();
-    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
-    else Reflect.deleteProperty(globalThis, 'window');
-    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
-  }
+import { IntentWorkspace, intentCatalogId, intentContracts } from '../intent-session.ts';
+const contract = 'napplet:black-site-map/edit';
+const entry = (id: string) => ({
+  id,
+  title: id,
+  contracts: [{ convention: contract, params: ['address'] }],
+});
+const invoke = (handler?: string) => ({
+  type: 'intent.invoke',
+  request: {
+    archetype: 'black-site-map',
+    action: 'edit',
+    convention: contract,
+    payload: { map: 'one' },
+    sender: 'forged',
+    ...(handler ? { handler } : {}),
+  },
 });
 
-test('bound host delivers structured payloads and returns correlated limit errors', async () => {
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  const listeners = new Set<(event: MessageEvent) => void>();
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      addEventListener: (_: string, listener: (event: MessageEvent) => void) =>
-        listeners.add(listener),
-      removeEventListener: (_: string, listener: (event: MessageEvent) => void) =>
-        listeners.delete(listener),
+test('catalog contracts match z independently of tag order and preserve parameters', () => {
+  expect(
+    intentContracts([
+      ['i', contract, 'address', 'id'],
+      ['z', 'other'],
+      ['z', 'black-site-map'],
+      ['i', contract + '?map=x'],
+      ['i', 'napplet:other/open'],
+    ]),
+  ).toEqual([
+    { convention: contract, params: ['address', 'id'] },
+    { convention: 'napplet:other/open', params: [] },
+  ]);
+  const base = { kind: 35129, pubkey: 'a'.repeat(64), id: 'c'.repeat(64), tags: [['d', 'Map']] };
+  expect(intentCatalogId(base)).not.toBe(intentCatalogId({ ...base, pubkey: 'b'.repeat(64) }));
+  expect(intentCatalogId(base)).toBe(intentCatalogId({ ...base, id: 'd'.repeat(64) }));
+  expect(intentCatalogId({ ...base, kind: 5129 })).not.toBe(
+    intentCatalogId({ ...base, kind: 5129, id: 'd'.repeat(64) }),
+  );
+});
+test('accepted cold delivery survives source close, waits for target readiness, and attests sender', async () => {
+  let launched = 0;
+  const workspace = new IntentWorkspace({
+    choose: async () => null,
+    launch: async () => {
+      launched++;
     },
   });
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('editor'));
+  const source = workspace.attach('source', () => {});
+  source.ready();
+  expect(await source.handle(invoke())).toEqual({
+    result: {
+      ok: true,
+      archetype: 'black-site-map',
+      action: 'edit',
+      convention: contract,
+      handler: 'editor',
+    },
+  });
+  source.close();
+  await Bun.sleep(5);
+  expect(launched).toBe(1);
+  const sent: unknown[] = [];
+  const target = workspace.attach('editor', (m) => sent.push(m));
+  expect(sent).toEqual([]);
+  target.ready();
+  expect(sent).toEqual([
+    {
+      type: 'intent.deliver',
+      delivery: {
+        sender: 'source',
+        archetype: 'black-site-map',
+        action: 'edit',
+        convention: contract,
+        payload: { map: 'one' },
+      },
+    },
+  ]);
+  target.ready();
+  expect(sent).toHaveLength(1);
+});
+test('default and explicit chooser obey exact contracts and cancelled invocations are not accepted', async () => {
+  let choice: string | null = null;
+  const workspace = new IntentWorkspace({ choose: async () => choice, launch: async () => {} });
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('first'));
+  workspace.register(entry('second'));
+  const source = workspace.attach('source', () => {});
+  expect((await source.handle(invoke())).result).toEqual({ ok: false, error: 'user cancelled' });
+  workspace.setDefault('black-site-map', 'second');
+  expect((await source.handle(invoke())).result).toMatchObject({ ok: true, handler: 'second' });
+  expect((await source.handle(invoke('choose'))).result).toEqual({
+    ok: false,
+    error: 'user cancelled',
+  });
+  choice = 'first';
+  expect((await source.handle(invoke('first'))).result).toMatchObject({
+    ok: true,
+    handler: 'first',
+  });
+  expect(
+    (
+      await source.handle({
+        ...invoke(),
+        request: { ...invoke().request, convention: contract + '?x=y' },
+      })
+    ).result,
+  ).toMatchObject({ ok: false, error: 'invalid convention' });
+});
+test('reuse sends to a ready target and focus honors hint; close stops future changed notifications', async () => {
+  let launched = 0,
+    focused = 0;
+  const workspace = new IntentWorkspace({
+    choose: async () => null,
+    launch: async () => {
+      launched++;
+    },
+    focus: () => {
+      focused++;
+    },
+  });
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('editor'));
+  const source = workspace.attach('source', () => {}),
+    sent: unknown[] = [];
+  const target = workspace.attach('editor', (m) => sent.push(m));
+  target.ready();
+  await source.handle(invoke());
+  await Bun.sleep(5);
+  expect(launched).toBe(0);
+  expect(focused).toBe(1);
+  expect(sent).toHaveLength(1);
+  await source.handle({
+    ...invoke(),
+    request: { ...invoke().request, behavior: { focus: false } },
+  });
+  await Bun.sleep(5);
+  expect(focused).toBe(1);
+  target.close();
+  workspace.setDefault('black-site-map', 'editor');
+  expect(sent).toHaveLength(2);
+});
+
+test('availability discovers installed targets and removal emits an unavailable role', async () => {
+  const seen: string[] = [],
+    sent: Record<string, unknown>[] = [];
+  const workspace = new IntentWorkspace({
+    choose: async () => null,
+    launch: async () => {},
+    discover: async (role) => {
+      seen.push(role);
+      if (role) workspace.register(entry('editor'));
+    },
+  });
+  workspace.register({ id: 'source', contracts: [] });
+  const source = workspace.attach('source', (message) => sent.push(message));
+  source.ready();
+  expect(
+    await source.handle({ type: 'intent.available', archetype: 'black-site-map' }),
+  ).toMatchObject({ availability: { available: true, candidates: [{ id: 'editor' }] } });
+  expect(seen).toEqual(['black-site-map']);
+  workspace.remove('editor');
+  expect(sent.at(-1)).toEqual({
+    type: 'intent.changed',
+    availability: {
+      archetype: 'black-site-map',
+      available: false,
+      candidates: [],
+      hasDefault: false,
+    },
+  });
+});
+
+test('public installation verifies manifest signatures before catalog admission', async () => {
+  const workspace = new IntentWorkspace({ choose: async () => null, launch: async () => {} });
+  await expect(
+    workspace.install({
+      kind: 35129,
+      pubkey: 'a'.repeat(64),
+      id: 'b'.repeat(64),
+      sig: 'c'.repeat(128),
+      created_at: 1,
+      content: '',
+      tags: [
+        ['d', 'map'],
+        ['x', 'd'.repeat(64)],
+        ['z', 'black-site-map'],
+        ['i', contract],
+      ],
+    }),
+  ).rejects.toThrow();
+  expect(workspace.handlers()).toEqual([]);
+});
+
+test('closing source during chooser rejects before acceptance; chooser cannot select unoffered catalog ids', async () => {
+  let answer: (id: string | null) => void = () => {};
+  let launches = 0;
+  const workspace = new IntentWorkspace({
+    choose: () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    launch: async () => {
+      launches++;
+    },
+  });
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('first'));
+  workspace.register(entry('second'));
+  const source = workspace.attach('source', () => {});
+  const result = source.handle(invoke('choose'));
+  await Bun.sleep(0);
+  source.close();
+  answer('first');
+  expect(await result).toEqual({ result: { ok: false, error: 'source closed' } });
+  const second = workspace.attach('source', () => {});
+  const invalid = second.handle(invoke('first'));
+  await Bun.sleep(0);
+  answer('second');
+  expect(await invalid).toEqual({ result: { ok: false, error: 'invoke rejected' } });
+  await Bun.sleep(5);
+  expect(launches).toBe(0);
+});
+
+test('multiple cold deliveries share one startup and retain arrival order until newly attached target is ready', async () => {
+  let launches = 0;
+  const workspace = new IntentWorkspace({
+    choose: async () => null,
+    launch: async () => {
+      launches++;
+    },
+  });
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('editor'));
+  const source = workspace.attach('source', () => {});
+  for (const number of [1, 2, 3])
+    expect(
+      (await source.handle({ ...invoke(), request: { ...invoke().request, payload: { number } } }))
+        .result,
+    ).toMatchObject({ ok: true });
+  source.close();
+  await Bun.sleep(5);
+  expect(launches).toBe(1);
+  const sent: Record<string, unknown>[] = [];
+  const target = workspace.attach('editor', (message) => sent.push(message));
+  expect(sent).toHaveLength(0);
+  target.ready();
+  expect(sent.map((message) => (message.delivery as { payload: unknown }).payload)).toEqual([
+    { number: 1 },
+    { number: 2 },
+    { number: 3 },
+  ]);
+  expect(workspace.dropPending('editor')).toBe(0);
+});
+
+test('terminal startup timeout drops payload and reports once; cancelled launch cannot poison a later invocation', async () => {
+  const failed: unknown[] = [];
+  const rejectLaunch: ((error: unknown) => void)[] = [];
+  const signals: AbortSignal[] = [];
+  const workspace = new IntentWorkspace({
+    choose: async () => null,
+    startupTimeoutMs: 15,
+    failed: (_entry, error) => failed.push(error),
+    launch: (_entry, _behavior, signal) => {
+      signals.push(signal!);
+      return new Promise((_resolve, reject) => rejectLaunch.push(reject));
+    },
+  });
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('editor'));
+  const source = workspace.attach('source', () => {});
+  await source.handle(invoke());
+  await Bun.sleep(5);
+  expect(workspace.dropPending('editor')).toBe(1);
+  expect(signals[0].aborted).toBe(true);
+  await source.handle(invoke());
+  await Bun.sleep(5);
+  rejectLaunch[0](new Error('old launch failed'));
+  await Bun.sleep(0);
+  expect(failed).toHaveLength(0);
+  expect(signals[1].aborted).toBe(false);
+  await Bun.sleep(25);
+  expect(failed).toHaveLength(1);
+  expect(signals[1].aborted).toBe(true);
+  const sent: unknown[] = [];
+  workspace.attach('editor', (message) => sent.push(message)).ready();
+  expect(sent).toHaveLength(0);
+});
+
+test('opaque structured payloads remain supported while large backing buffers, sparse arrays and uncloneable values reject', async () => {
   const workspace = new IntentWorkspace({ choose: async () => null, launch: async () => {} });
   workspace.register({ id: 'source', contracts: [] });
-  workspace.register({
-    id: 'target',
-    contracts: [{ convention: 'napplet:test/open', params: [] }],
+  workspace.register(entry('editor'));
+  const source = workspace.attach('source', () => {});
+  const payload = (value: unknown) => ({
+    ...invoke(),
+    request: { ...invoke().request, payload: value },
   });
-  const deliveries: Record<string, unknown>[] = [];
-  const target = workspace.attach('target', (message) => deliveries.push(message));
-  target.ready();
-  const replies: Record<string, unknown>[] = [];
-  const frame = {
-    postMessage: (message: Record<string, unknown>) => {
-      replies.push(message);
+  for (const value of [
+    'x'.repeat(1024 * 1024 + 1),
+    new Uint8Array(new ArrayBuffer(2 * 1024 * 1024), 0, 1),
+    new Array(1000000),
+  ])
+    expect((await source.handle(payload(value))).result).toEqual({
+      ok: false,
+      error: 'intent payload too large',
+    });
+  expect((await source.handle(payload(() => {}))).result).toEqual({
+    ok: false,
+    error: 'invalid intent payload',
+  });
+  const circular: { self?: unknown; values: Map<string, unknown> } = {
+    values: new Map([['blob', new Blob(['one'])]]),
+  };
+  circular.self = circular;
+  expect((await source.handle(payload(circular))).result).toMatchObject({ ok: true });
+  workspace.dropPending('editor');
+});
+
+test('cancelling responsibility before scheduled startup never opens a ghost target', async () => {
+  let launches = 0;
+  const workspace = new IntentWorkspace({
+    choose: async () => null,
+    launch: async () => {
+      launches++;
     },
-  };
-  const host = attachNappletHost({
-    frame: { contentWindow: frame } as unknown as HTMLIFrameElement,
-    identity: 'source',
-    manifestId: 'a'.repeat(64),
-    relays: [],
-    pubkey: null,
-    prompt: () => {},
-    files: () => {},
-    intent: { workspace, catalogId: 'source' },
   });
-  const send = (data: Record<string, unknown>, source = frame, origin = 'null') => {
-    for (const listener of listeners) listener({ source, origin, data } as unknown as MessageEvent);
-  };
-  const message = (id: string, payload: unknown) => ({
-    type: 'intent.invoke',
-    id,
-    request: { archetype: 'test', action: 'open', convention: 'napplet:test/open', payload },
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('editor'));
+  await workspace.attach('source', () => {}).handle(invoke());
+  expect(workspace.dropPending('editor')).toBe(1);
+  await Bun.sleep(5);
+  expect(launches).toBe(0);
+});
+
+test('a target send failure reports terminal delivery failure rather than losing responsibility silently', async () => {
+  let failed = 0;
+  const workspace = new IntentWorkspace({
+    choose: async () => null,
+    launch: async () => {},
+    failed: () => {
+      failed++;
+    },
   });
-  try {
-    send(message('before-init', 'available without SHELL'));
-    await Bun.sleep(10);
-    expect(replies.find((reply) => reply.id === 'before-init')).toMatchObject({
-      result: { ok: true },
-    });
-    send({ type: 'shell.ready' });
-    send(message('wrong-source', 'ignored'), { postMessage: () => {} });
-    send(message('wrong-origin', 'ignored'), frame, 'https://example.com');
-    const circular: { self?: unknown } = {};
-    circular.self = circular;
-    const accepted = [
-      circular,
-      { counter: 1n },
-      'x'.repeat(400 * 1024),
-      new Uint8Array(400 * 1024),
-      new Map([['answer', 42n]]),
-    ];
-    for (const [index, payload] of accepted.entries()) {
-      const id = `valid-${index}`;
-      send(message(id, payload));
-      await Bun.sleep(10);
-      expect(replies.find((reply) => reply.id === id)).toMatchObject({
-        type: 'intent.invoke.result',
-        id,
-        result: { ok: true },
-      });
-      expect(deliveries.at(-1)).toMatchObject({
-        type: 'intent.deliver',
-        delivery: { sender: 'source', payload },
-      });
-    }
-    expect(deliveries).toHaveLength(accepted.length + 1);
-    expect(
-      replies.some((reply) => ['wrong-source', 'wrong-origin'].includes(String(reply.id))),
-    ).toBe(false);
-    const deep: Record<string, unknown> = {};
-    let cursor = deep;
-    for (let i = 0; i < 70; i++) cursor = cursor.next = {};
-    const rejected = [
-      'x'.repeat(1024 * 1024 + 1), // Payload cap applies independently of envelope allowance.
-      new Uint8Array(new ArrayBuffer(2 * 1024 * 1024), 0, 1),
-      deep,
-      new Array(200000),
-    ];
-    for (const [index, payload] of rejected.entries()) {
-      const id = `oversized-${index}`;
-      send(message(id, payload));
-      await Bun.sleep(5);
-      expect(replies.filter((reply) => reply.id === id)).toEqual([
-        {
-          type: 'intent.invoke.result',
-          id,
-          result: { ok: false, error: 'intent payload too large' },
-        },
-      ]);
-    }
-    send({ ...message('extra-field', null), extra: new ArrayBuffer(2 * 1024 * 1024) });
-    await Bun.sleep(5);
-    expect(replies.find((reply) => reply.id === 'extra-field')).toMatchObject({
-      result: { ok: false, error: 'intent payload too large' },
-    });
-    expect(deliveries).toHaveLength(accepted.length + 1);
-    // Refusal leaves the session usable, with the existing non-INTENT envelope cap intact.
-    send({ type: 'theme.get', id: 'oversized-other', extra: 'x'.repeat(400 * 1024) });
-    send(message('after-refusal', 'still works'));
-    await Bun.sleep(10);
-    expect(replies.some((reply) => reply.id === 'oversized-other')).toBe(false);
-    expect(replies.find((reply) => reply.id === 'after-refusal')).toMatchObject({
-      result: { ok: true },
-    });
-  } finally {
-    host.close();
-    target.close();
-    workspace.dropPending('target');
-    if (previous) Object.defineProperty(globalThis, 'window', previous);
-    else Reflect.deleteProperty(globalThis, 'window');
-    if (storage) Object.defineProperty(globalThis, 'localStorage', storage);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
-  }
+  workspace.register({ id: 'source', contracts: [] });
+  workspace.register(entry('editor'));
+  await workspace.attach('source', () => {}).handle(invoke());
+  await Bun.sleep(5);
+  workspace
+    .attach('editor', () => {
+      throw new Error('endpoint gone');
+    })
+    .ready();
+  expect(failed).toBe(1);
+  expect(workspace.dropPending('editor')).toBe(0);
 });

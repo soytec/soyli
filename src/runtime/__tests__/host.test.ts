@@ -1,38 +1,164 @@
 import { test, expect } from 'bun:test';
-import { attachNappletHost } from '../host.ts';
+import { attachNappletHost, type NappletRevocation } from '../host.ts';
 import type { NappletMedia } from '../media-session.ts';
+import { fakeNappletFrame, withGlobals } from '../host-test-support.ts';
 
-test('media reports are frame/account bound without SHELL and cannot exhaust lifecycle commands', () => {
-  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
-  const sent: Record<string, unknown>[] = [];
-  const source = { postMessage: (message: Record<string, unknown>) => sent.push(message) };
-  let listener: (event: MessageEvent) => void = () => {};
-  let media: NappletMedia | null = null;
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      addEventListener(type: string, fn: typeof listener) {
-        if (type === 'message') listener = fn;
-      },
-      removeEventListener() {},
-    },
-  });
+const base = {
+  manifestId: 'a'.repeat(64),
+  relays: [],
+  pubkey: null,
+  prompt() {},
+  files() {},
+};
+
+test('NAP traffic is bound to the hello port and replies never use the frame Window', () => {
+  const napplet = fakeNappletFrame();
+  const restore = withGlobals({ window: napplet.window, localStorage: {} });
+  const revoked: NappletRevocation[] = [];
   const host = attachNappletHost({
-    frame: { contentWindow: source } as unknown as HTMLIFrameElement,
+    ...base,
+    frame: napplet.frame,
+    identity: 'port-test',
+    revoked: (reason) => revoked.push(reason),
+  });
+  try {
+    // Before the handoff there is no channel; nothing can be delivered.
+    host.updateIdentity('b'.repeat(64));
+    expect(napplet.sent).toEqual([]);
+    // Other frames' window-level traffic is not this napplet's concern.
+    napplet.post({ type: 'napplet.hello' }, { source: {}, ports: [{}] });
+    napplet.post({ type: 'identity.getPublicKey', id: 'other' }, { source: {} });
+    expect(revoked).toEqual([]);
+    napplet.hello();
+    napplet.load();
+    napplet.deliver({ type: 'identity.getPublicKey', id: 'bound' });
+    expect(napplet.sent).toEqual([
+      { type: 'identity.getPublicKey.result', id: 'bound', pubkey: 'b'.repeat(64) },
+    ]);
+    napplet.deliver({ type: 'shell.ready' });
+    expect(napplet.sent.map((m) => m.type)).toContain('shell.init');
+    expect(revoked).toEqual([]);
+  } finally {
+    host.close();
+    restore();
+  }
+  // Closing without evidence tears the port down without reporting a revocation.
+  expect(napplet.port.closed).toBe(true);
+  expect(napplet.listening()).toBe(0);
+  expect(revoked).toEqual([]);
+});
+
+for (const [name, evidence, reason] of [
+  [
+    'any later window-level message',
+    (napplet: ReturnType<typeof fakeNappletFrame>) =>
+      napplet.post({ type: 'identity.getPublicKey', id: 'legacy' }),
+    'window-message',
+  ],
+  [
+    'a second hello',
+    (napplet: ReturnType<typeof fakeNappletFrame>) => napplet.hello(),
+    'second-hello',
+  ],
+  [
+    'a second load',
+    (napplet: ReturnType<typeof fakeNappletFrame>) => {
+      napplet.load();
+      napplet.load();
+    },
+    'second-load',
+  ],
+  [
+    'a failed port',
+    (napplet: ReturnType<typeof fakeNappletFrame>) => napplet.port.onmessageerror?.(),
+    'port-closed',
+  ],
+] as const) {
+  test(`replacement evidence (${name}) closes the port and revokes every grant once`, () => {
+    const napplet = fakeNappletFrame();
+    const restore = withGlobals({ window: napplet.window, localStorage: {} });
+    const revoked: NappletRevocation[] = [];
+    let configuration: unknown = 'unset';
+    const host = attachNappletHost({
+      ...base,
+      frame: napplet.frame,
+      identity: 'revocation-test',
+      configuration: (value) => (configuration = value),
+      revoked: (value) => revoked.push(value),
+    });
+    try {
+      napplet.hello();
+      napplet.deliver({ type: 'identity.getPublicKey', id: 'before' });
+      expect(napplet.sent).toHaveLength(1);
+      evidence(napplet);
+      expect(revoked).toEqual([reason]);
+      expect(napplet.port.closed).toBe(true);
+      expect(napplet.listening()).toBe(0);
+      expect(configuration).toBeNull();
+      // A port that was transferred out of the document has no surviving authority.
+      napplet.port.closed = false;
+      napplet.deliver({ type: 'identity.getPublicKey', id: 'after' });
+      expect(napplet.sent).toHaveLength(1);
+      napplet.hello();
+      evidence(napplet);
+      host.close();
+      expect(revoked).toEqual([reason]);
+    } finally {
+      host.close();
+      restore();
+    }
+  });
+}
+
+test('the bootstrap handoff must be the first frame message and carry exactly one port', () => {
+  const cases: Array<[string, (napplet: ReturnType<typeof fakeNappletFrame>) => void]> = [
+    ['NAP before hello', (n) => n.post({ type: 'identity.getPublicKey', id: 'early' })],
+    ['hello without a port', (n) => n.post({ type: 'napplet.hello' })],
+    ['hello with two ports', (n) => n.post({ type: 'napplet.hello' }, { ports: [n.port, {}] })],
+    [
+      'hello from a real origin',
+      (n) => n.post({ type: 'napplet.hello' }, { origin: 'https://evil.example', ports: [n.port] }),
+    ],
+    ['malformed data', (n) => n.post(null)],
+  ];
+  for (const [name, attempt] of cases) {
+    const napplet = fakeNappletFrame();
+    const restore = withGlobals({ window: napplet.window, localStorage: {} });
+    const revoked: NappletRevocation[] = [];
+    const host = attachNappletHost({
+      ...base,
+      frame: napplet.frame,
+      identity: 'handoff-test',
+      revoked: (reason) => revoked.push(reason),
+    });
+    try {
+      attempt(napplet);
+      expect({ name, revoked }).toEqual({ name, revoked: ['invalid-hello'] });
+      napplet.hello();
+      napplet.deliver({ type: 'identity.getPublicKey', id: 'late' });
+      expect(napplet.sent).toEqual([]);
+    } finally {
+      host.close();
+      restore();
+    }
+  }
+});
+
+test('media reports are port/account bound without SHELL and cannot exhaust lifecycle commands', () => {
+  const napplet = fakeNappletFrame();
+  const restore = withGlobals({ window: napplet.window, localStorage: {} });
+  const sent = napplet.sent;
+  let media: NappletMedia | null = null;
+  const host = attachNappletHost({
+    ...base,
+    frame: napplet.frame,
     identity: 'media-test',
-    manifestId: 'a'.repeat(64),
-    relays: [],
-    pubkey: null,
-    prompt() {},
-    files() {},
     media(value) {
       media = value;
     },
   });
-  const deliver = (data: object, from: unknown = source, origin = 'null') =>
-    listener({ data, source: from, origin } as MessageEvent);
+  napplet.hello();
+  const deliver = napplet.deliver;
   const create = (id: string) => {
     deliver({
       type: 'media.session.create',
@@ -45,11 +171,8 @@ test('media reports are frame/account bound without SHELL and cannot exhaust lif
   try {
     const sessionId = create('first');
     expect(sessionId).toBeString();
-    for (const [from, origin] of [
-      [{}, 'null'],
-      [source, 'https://evil.example'],
-    ])
-      deliver({ type: 'media.state', sessionId, status: 'playing' }, from, origin as string);
+    // Another frame's window-level message carries no napplet authority.
+    napplet.post({ type: 'media.state', sessionId, status: 'playing' }, { source: {} });
     expect(media!.getSnapshot()[0].status).toBe('stopped');
     deliver({ type: 'media.state', sessionId, status: 'playing' });
     expect(media!.getSnapshot()[0].status).toBe('playing');
@@ -71,46 +194,23 @@ test('media reports are frame/account bound without SHELL and cannot exhaust lif
     expect(sent).toHaveLength(count);
   } finally {
     host.close();
-    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
-    else Reflect.deleteProperty(globalThis, 'window');
-    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
+    restore();
   }
 });
 
 test('retiring an account aborts resources and suppresses late replies even when request IDs are reused', async () => {
-  const globals = ['window', 'localStorage', 'fetch'] as const;
-  const descriptors = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
-  const sent: Record<string, unknown>[] = [];
-  let listener: (event: MessageEvent) => void = () => {};
-  const source = { postMessage: (message: Record<string, unknown>) => sent.push(message) };
+  const napplet = fakeNappletFrame();
+  const sent = napplet.sent;
   const requests: { signal: AbortSignal; resolve: (response: Response) => void }[] = [];
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      addEventListener: (_: string, fn: typeof listener) => {
-        listener = fn;
-      },
-      removeEventListener: () => {},
-    },
-  });
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
-  Object.defineProperty(globalThis, 'fetch', {
-    configurable: true,
-    value: (_: unknown, init: RequestInit) =>
+  const restore = withGlobals({
+    window: napplet.window,
+    localStorage: {},
+    fetch: (_: unknown, init: RequestInit) =>
       new Promise<Response>((resolve) => requests.push({ signal: init.signal!, resolve })),
   });
-  const host = attachNappletHost({
-    frame: { contentWindow: source } as unknown as HTMLIFrameElement,
-    identity: 'verified-napplet',
-    manifestId: 'a'.repeat(64),
-    relays: [],
-    pubkey: null,
-    prompt: () => {},
-    files: () => {},
-  });
-  const deliver = (data: Record<string, unknown>) =>
-    listener({ data, source, origin: 'null' } as unknown as MessageEvent);
+  const host = attachNappletHost({ ...base, frame: napplet.frame, identity: 'verified-napplet' });
+  napplet.hello();
+  const deliver = napplet.deliver;
   try {
     host.updateIdentity('b'.repeat(64));
     expect(sent).toEqual([{ type: 'identity.changed', pubkey: 'b'.repeat(64) }]);
@@ -154,43 +254,24 @@ test('retiring an account aborts resources and suppresses late replies even when
     });
   } finally {
     host.close();
-    globals.forEach((key, i) => {
-      if (descriptors[i]) Object.defineProperty(globalThis, key, descriptors[i]!);
-      else Reflect.deleteProperty(globalThis, key);
-    });
+    restore();
   }
 });
 
 test('theme requests and notifications work without SHELL and stop on close', async () => {
-  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-  const sent: Record<string, unknown>[] = [];
-  const source = { postMessage: (message: Record<string, unknown>) => sent.push(message) };
-  let listener: (event: MessageEvent) => void = () => {};
+  const napplet = fakeNappletFrame();
+  const sent = napplet.sent;
+  const restore = withGlobals({ window: napplet.window, localStorage: {} });
   let changed: () => void = () => {};
   let unsubscribed = 0;
   const theme = {
     title: 'Test host',
     colors: { background: '#171e1a', text: '#f5f1e5', primary: '#9ad4bb' },
   };
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      addEventListener(type: string, fn: typeof listener) {
-        if (type === 'message') listener = fn;
-      },
-      removeEventListener() {},
-    },
-  });
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
   const host = attachNappletHost({
-    frame: { contentWindow: source } as unknown as HTMLIFrameElement,
+    ...base,
+    frame: napplet.frame,
     identity: 'theme-test',
-    manifestId: 'a'.repeat(64),
-    relays: [],
-    pubkey: null,
-    prompt() {},
-    files() {},
     theme: {
       get: () => theme,
       subscribe(fn) {
@@ -203,15 +284,14 @@ test('theme requests and notifications work without SHELL and stop on close', as
   });
   try {
     changed();
+    expect(sent).toEqual([]);
+    napplet.hello();
+    changed();
     expect(sent).toEqual([{ type: 'theme.changed', theme }]);
-    listener({ source, origin: 'null', data: { type: 'shell.ready' } } as unknown as MessageEvent);
+    napplet.deliver({ type: 'shell.ready' });
     changed();
     expect(sent.at(-1)).toEqual({ type: 'theme.changed', theme });
-    listener({
-      source,
-      origin: 'null',
-      data: { type: 'theme.get', id: 'theme' },
-    } as unknown as MessageEvent);
+    napplet.deliver({ type: 'theme.get', id: 'theme' });
     await Bun.sleep(0);
     expect(sent.at(-1)).toEqual({ type: 'theme.get.result', id: 'theme', theme });
     host.updateIdentity('b'.repeat(64));
@@ -227,45 +307,22 @@ test('theme requests and notifications work without SHELL and stop on close', as
     expect(unsubscribed).toBe(1);
   } finally {
     host.close();
-    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
-    else Reflect.deleteProperty(globalThis, 'window');
-    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
-    else Reflect.deleteProperty(globalThis, 'localStorage');
+    restore();
   }
 });
 
-test('keyboard actions are source bound without SHELL, survive account switches, and stop with the frame', () => {
-  const globals = ['window', 'localStorage'] as const;
-  const descriptors = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key));
-  const sent: Record<string, unknown>[] = [];
-  const source = { postMessage: (message: Record<string, unknown>) => sent.push(message) };
-  let listener: (event: MessageEvent) => void = () => {};
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      addEventListener(type: string, fn: typeof listener) {
-        if (type === 'message') listener = fn;
-      },
-      removeEventListener() {},
-    },
-  });
-  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {} });
-  const host = attachNappletHost({
-    frame: { contentWindow: source } as unknown as HTMLIFrameElement,
-    identity: 'keyboard-test',
-    manifestId: 'a'.repeat(64),
-    relays: [],
-    pubkey: null,
-    prompt() {},
-    files() {},
-  });
+test('keyboard actions are port bound without SHELL, survive account switches, and stop with the frame', () => {
+  const napplet = fakeNappletFrame();
+  const sent = napplet.sent;
+  const restore = withGlobals({ window: napplet.window, localStorage: {} });
+  const host = attachNappletHost({ ...base, frame: napplet.frame, identity: 'keyboard-test' });
+  napplet.hello();
   const data = {
     type: 'keys.registerAction',
     id: 'r1',
     action: { id: 'hop', label: 'Hop', defaultKey: 'ArrowUp' },
   };
-  const deliver = (data: object, from: unknown = source, origin = 'null') =>
-    listener({ data, source: from, origin } as MessageEvent);
+  const deliver = napplet.deliver;
   try {
     deliver(data);
     expect(sent.at(-1)).toMatchObject({ type: 'keys.registerAction.result', binding: 'ArrowUp' });
@@ -276,8 +333,7 @@ test('keyboard actions are source bound without SHELL, survive account switches,
       capabilities: { domains: expect.arrayContaining(['keys']) },
     });
     const initial = sent.length;
-    deliver(data, {});
-    deliver(data, source, 'https://evil.example');
+    napplet.post(data, { source: {} });
     expect(sent).toHaveLength(initial);
     deliver(data);
     expect(sent.at(-1)).toMatchObject({
@@ -296,9 +352,150 @@ test('keyboard actions are source bound without SHELL, survive account switches,
     expect(sent).toHaveLength(count);
   } finally {
     host.close();
-    globals.forEach((key, i) => {
-      if (descriptors[i]) Object.defineProperty(globalThis, key, descriptors[i]!);
-      else Reflect.deleteProperty(globalThis, key);
+    restore();
+  }
+});
+
+test('draft inference wire rejects foreign frames, revokes handles on account switch and returns typed errors', async () => {
+  const napplet = fakeNappletFrame();
+  const restore = withGlobals({ window: napplet.window, localStorage: {} });
+  const sent = napplet.sent as any[];
+  const model = {
+    handle: 'private',
+    name: 'Fixture',
+    model: 'fixture',
+    route: 'Test',
+    images: false,
+    json: false,
+    tools: false,
+    toolChoiceModes: [],
+  };
+  const host = attachNappletHost({
+    frame: napplet.frame,
+    identity: 'verified-app',
+    manifestId: 'a'.repeat(64),
+    relays: [],
+    pubkey: null,
+    prompt() {},
+    files() {},
+    llm: {
+      select: async () => model,
+      describe: async () => model,
+      generate: async () => ({ content: [{ type: 'text', text: 'hello' }], finish: 'stop' }),
+    },
+  });
+  const send = napplet.deliver;
+  napplet.hello();
+  try {
+    napplet.post({ type: 'llm.select', id: 'foreign' }, { source: {} });
+    await Bun.sleep(0);
+    expect(sent).toEqual([]);
+    send({ type: 'llm.select', id: 'select' });
+    await Bun.sleep(0);
+    const h = sent.find((r) => r.id === 'select').model.handle;
+    host.updateIdentity('b'.repeat(64));
+    send({ type: 'llm.describe', id: 'old', handle: h });
+    await Bun.sleep(0);
+    expect(sent.find((r) => r.id === 'old').error.code).toBe('selection-expired');
+    send({
+      type: 'llm.select',
+      id: 'malformed',
+      requirements: { providerUrl: 'https://evil.test' },
     });
+    await Bun.sleep(0);
+    expect(sent.find((r) => r.id === 'malformed').error.code).toBe('invalid-request');
+  } finally {
+    host.close();
+    restore();
+  }
+});
+
+test('resolveResource serves hash-verified private assets, rejects tampered or oversized bytes, respects abort, and falls back when undefined', async () => {
+  const napplet = fakeNappletFrame();
+  const png = new Uint8Array([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 255, 255, 63, 0, 5, 254,
+    2, 254, 167, 53, 129, 132, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+  const fallbackBytes = new TextEncoder().encode('from-blossom');
+  const cancelBytes = new TextEncoder().encode('cancelled-asset');
+  const { sha256 } = await import('#src/protocol/artifact.ts');
+  const { MAX_RESOURCE_BYTES } = await import('#src/helpers/resource-limits.ts');
+  const goodHash = await sha256(png);
+  const fallbackHash = await sha256(fallbackBytes);
+  const cancelHash = await sha256(cancelBytes);
+  const badHash = 'b'.repeat(64);
+  const oversizedHash = 'd'.repeat(64);
+  let abortSignal: AbortSignal | undefined;
+  let resolveAborted!: (value: Uint8Array | undefined) => void;
+  const fetched: string[] = [];
+  const restore = withGlobals({
+    window: napplet.window,
+    localStorage: {},
+    fetch: async (input: unknown) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.endsWith('/' + fallbackHash)) return new Response(fallbackBytes);
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const host = attachNappletHost({
+    ...base,
+    frame: napplet.frame,
+    identity: 'private-preview-assets',
+    servers: ['https://blossom.example'],
+    resolveResource: async (hash, signal) => {
+      if (hash === goodHash) return png;
+      if (hash === badHash) return new Uint8Array([1, 2, 3]);
+      if (hash === oversizedHash) return new Uint8Array(MAX_RESOURCE_BYTES + 1);
+      if (hash === cancelHash) {
+        abortSignal = signal;
+        return new Promise<Uint8Array | undefined>((resolve) => {
+          resolveAborted = resolve;
+        });
+      }
+      return undefined;
+    },
+  });
+  napplet.hello();
+  try {
+    napplet.deliver({ type: 'resource.bytes', id: 'good', url: 'blossom:sha256:' + goodHash });
+    napplet.deliver({ type: 'resource.bytes', id: 'bad', url: 'blossom:sha256:' + badHash });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'oversized',
+      url: 'blossom:sha256:' + oversizedHash,
+    });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'fallback',
+      url: 'blossom:sha256:' + fallbackHash,
+    });
+    napplet.deliver({ type: 'resource.bytes', id: 'cancel', url: 'blossom:sha256:' + cancelHash });
+    for (let i = 0; i < 40 && !abortSignal; i++) await Bun.sleep(10);
+    expect(abortSignal?.aborted).toBe(false);
+    napplet.deliver({ type: 'resource.cancel', id: 'cancel' });
+    expect(abortSignal?.aborted).toBe(true);
+    resolveAborted(cancelBytes);
+    for (let i = 0; i < 40 && napplet.sent.length < 5; i++) await Bun.sleep(10);
+    const good = napplet.sent.find((m) => m.id === 'good');
+    const bad = napplet.sent.find((m) => m.id === 'bad');
+    const oversized = napplet.sent.find((m) => m.id === 'oversized');
+    const fallback = napplet.sent.find((m) => m.id === 'fallback');
+    const cancelled = napplet.sent.find((m) => m.id === 'cancel');
+    expect(good?.type).toBe('resource.bytes.result');
+    expect(good?.mime).toBe('image/png');
+    expect(new Uint8Array(await (good!.blob as Blob).arrayBuffer())).toEqual(png);
+    expect(bad?.type).toBe('resource.bytes.error');
+    expect(bad?.error).toBe('blocked-by-policy');
+    expect(oversized?.type).toBe('resource.bytes.error');
+    expect(oversized?.error).toBe('quota-exceeded');
+    expect(fallback?.type).toBe('resource.bytes.result');
+    expect(new Uint8Array(await (fallback!.blob as Blob).arrayBuffer())).toEqual(fallbackBytes);
+    expect(fetched).toEqual(['https://blossom.example/' + fallbackHash]);
+    expect(cancelled?.type).toBe('resource.bytes.error');
+  } finally {
+    host.close();
+    restore();
   }
 });
