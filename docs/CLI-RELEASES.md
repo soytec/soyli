@@ -56,4 +56,17 @@ This branch reconciles `soytec/soyli` with `soytec/napplet-soy` `main` through
 - Migrated `flake.nix` / `nix/*` packaging (Bun `1.4.3` hashes pinned; refresh
   `nodeModules.outputHash` on Linux via `bun run update:nix-hashes`)
 
-No GitHub release, tag, or npm publication has been cut on this review branch.
+## Automated release publication
+
+Tagging `soyli-v<version>` on `soytec/soyli` triggers two workflows in parallel:
+
+- `.github/workflows/soyli-release.yml`: validates `distribution/version.json`,
+  `support/install.sh`, and `packages/{protocol,runtime,creator}/package.json`,
+  runs typechecks, package verification (Bun `1.4.3` and `1.3.8`), and unit/browser
+  tests, builds and smoke-tests all four native platform archives (`darwin-arm64`,
+  `darwin-x64`, `linux-arm64`, `linux-x64` baseline), verifies archive path safety
+  and checksums, and publishes the GitHub Release (`SHA256SUMS`, `release-manifest.json`,
+  `install.sh`, and platform archives/checksums) via `scripts/cli-github-release.ts`.
+- `.github/workflows/packages-publish.yml`: verifies and packs
+  `@soytec/protocol`, `@soytec/runtime`, and `@soytec/creator` and publishes them
+  to npmjs.org in dependency order with GitHub Actions OIDC provenance (`--provenance`).
