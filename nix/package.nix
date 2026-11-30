@@ -145,7 +145,7 @@ let
 
     # Refresh on Linux with `bun run update:nix-hashes` (or `bash scripts/nix-update-hashes.sh`)
     # after dependency/lockfile changes, then verify with `bun run check:nix`.
-    outputHash = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    outputHash = "sha256-XkRsHpJH6XceP4PNhi3kcSqPA4PLLaEdmz1vzKWtrUQ=";
     outputHashAlgo = "sha256";
     outputHashMode = "recursive";
   };
