@@ -409,3 +409,93 @@ test('draft inference wire rejects foreign frames, revokes handles on account sw
     restore();
   }
 });
+
+test('resolveResource serves hash-verified private assets, rejects tampered or oversized bytes, respects abort, and falls back when undefined', async () => {
+  const napplet = fakeNappletFrame();
+  const png = new Uint8Array([
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 255, 255, 63, 0, 5, 254,
+    2, 254, 167, 53, 129, 132, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+  const fallbackBytes = new TextEncoder().encode('from-blossom');
+  const cancelBytes = new TextEncoder().encode('cancelled-asset');
+  const { sha256 } = await import('#src/protocol/artifact.ts');
+  const { MAX_RESOURCE_BYTES } = await import('#src/helpers/resource-limits.ts');
+  const goodHash = await sha256(png);
+  const fallbackHash = await sha256(fallbackBytes);
+  const cancelHash = await sha256(cancelBytes);
+  const badHash = 'b'.repeat(64);
+  const oversizedHash = 'd'.repeat(64);
+  let abortSignal: AbortSignal | undefined;
+  let resolveAborted!: (value: Uint8Array | undefined) => void;
+  const fetched: string[] = [];
+  const restore = withGlobals({
+    window: napplet.window,
+    localStorage: {},
+    fetch: async (input: unknown) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url.endsWith('/' + fallbackHash)) return new Response(fallbackBytes);
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const host = attachNappletHost({
+    ...base,
+    frame: napplet.frame,
+    identity: 'private-preview-assets',
+    servers: ['https://blossom.example'],
+    resolveResource: async (hash, signal) => {
+      if (hash === goodHash) return png;
+      if (hash === badHash) return new Uint8Array([1, 2, 3]);
+      if (hash === oversizedHash) return new Uint8Array(MAX_RESOURCE_BYTES + 1);
+      if (hash === cancelHash) {
+        abortSignal = signal;
+        return new Promise<Uint8Array | undefined>((resolve) => {
+          resolveAborted = resolve;
+        });
+      }
+      return undefined;
+    },
+  });
+  napplet.hello();
+  try {
+    napplet.deliver({ type: 'resource.bytes', id: 'good', url: 'blossom:sha256:' + goodHash });
+    napplet.deliver({ type: 'resource.bytes', id: 'bad', url: 'blossom:sha256:' + badHash });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'oversized',
+      url: 'blossom:sha256:' + oversizedHash,
+    });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'fallback',
+      url: 'blossom:sha256:' + fallbackHash,
+    });
+    napplet.deliver({ type: 'resource.bytes', id: 'cancel', url: 'blossom:sha256:' + cancelHash });
+    for (let i = 0; i < 40 && !abortSignal; i++) await Bun.sleep(10);
+    expect(abortSignal?.aborted).toBe(false);
+    napplet.deliver({ type: 'resource.cancel', id: 'cancel' });
+    expect(abortSignal?.aborted).toBe(true);
+    resolveAborted(cancelBytes);
+    for (let i = 0; i < 40 && napplet.sent.length < 5; i++) await Bun.sleep(10);
+    const good = napplet.sent.find((m) => m.id === 'good');
+    const bad = napplet.sent.find((m) => m.id === 'bad');
+    const oversized = napplet.sent.find((m) => m.id === 'oversized');
+    const fallback = napplet.sent.find((m) => m.id === 'fallback');
+    const cancelled = napplet.sent.find((m) => m.id === 'cancel');
+    expect(good?.type).toBe('resource.bytes.result');
+    expect(good?.mime).toBe('image/png');
+    expect(new Uint8Array(await (good!.blob as Blob).arrayBuffer())).toEqual(png);
+    expect(bad?.type).toBe('resource.bytes.error');
+    expect(bad?.error).toBe('blocked-by-policy');
+    expect(oversized?.type).toBe('resource.bytes.error');
+    expect(oversized?.error).toBe('quota-exceeded');
+    expect(fallback?.type).toBe('resource.bytes.result');
+    expect(new Uint8Array(await (fallback!.blob as Blob).arrayBuffer())).toEqual(fallbackBytes);
+    expect(fetched).toEqual(['https://blossom.example/' + fallbackHash]);
+    expect(cancelled?.type).toBe('resource.bytes.error');
+  } finally {
+    host.close();
+    restore();
+  }
+});

@@ -69,6 +69,8 @@ export type HostOptions = {
   sign?: HostSign;
   title?: string;
   localServers?: string[];
+  /** Trusted shell-side private content-addressed asset resolver (e.g. authenticated draft previews). */
+  resolveResource?: (hash: string, signal: AbortSignal) => Promise<Uint8Array | undefined>;
   /** Explicit loopback seed origins for isolated local tests; never frame supplied. */
   localFipsSeeds?: string[];
   pubkey: string | null;
@@ -361,8 +363,20 @@ export function attachNappletHost(options: HostOptions) {
       return resourceQueue.run(signal, async () => {
         const digest = /^blossom:sha256:([a-f0-9]{64})$/.exec(request.url)?.[1];
         const servers = [...new Set([...(request.servers ?? []), ...(options.servers ?? [])])];
+        let privateBytes: Uint8Array | undefined;
+        if (digest && options.resolveResource) {
+          const resolved = await options.resolveResource(digest, signal);
+          signal.throwIfAborted();
+          if (resolved !== undefined) {
+            if (resolved.length > MAX_RESOURCE_BYTES) throw new Error('quota-exceeded');
+            if (bytesToHex(sha256(resolved)) !== digest)
+              throw new Error('Resource digest mismatch.');
+            privateBytes = resolved;
+          }
+        }
         const bytes = digest
-          ? await blossomBytes(digest, servers, signal, MAX_RESOURCE_BYTES, options.localServers)
+          ? (privateBytes ??
+            (await blossomBytes(digest, servers, signal, MAX_RESOURCE_BYTES, options.localServers)))
           : request.url.startsWith('data:')
             ? await readBytes(await fetch(request.url, { signal }), MAX_RESOURCE_BYTES)
             : await downloadBytes(request.url, signal, MAX_RESOURCE_BYTES, options.localServers);
