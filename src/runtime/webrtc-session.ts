@@ -4,6 +4,7 @@ import { verifySignature } from '#src/protocol/verify.ts';
 import { ApplesauceRelayPool } from '@contextvm/sdk/relay';
 import type { PrivateKeySigner } from '@contextvm/sdk/signer';
 import { sha256 } from '#src/protocol/artifact.ts';
+import { loopbackRelayUrl, readRelayUrl } from '#src/services/nostr/relay-policy.ts';
 import { peerDiagnostics } from './webrtc-diagnostics.ts';
 import {
   decodeWebrtcBytes,
@@ -14,25 +15,88 @@ import {
   WEBRTC_QUEUE_MESSAGES,
 } from './webrtc-payload.ts';
 
+const NON_EPHEMERAL_SIGNALING_HOSTS = new Set([
+  'relay.nos.social',
+  'purplepag.es',
+  'relay.nostr.wirednet.jp',
+]);
+
+function relayHost(url: string) {
+  return new URL(url).hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
+}
+
+function isLoopbackRelay(url: string) {
+  try {
+    loopbackRelayUrl(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves WebRTC signaling relays from host-configured relays plus optional
+ * napplet-supplied hints (`signaling.relays`). Untrusted hints can only add
+ * public `wss://` relays (never loopback/LAN/private addresses), loopback-only
+ * hosts stay strictly isolated, and relays known to refuse ephemeral kind
+ * 25050 are omitted whenever another valid signaling relay remains.
+ */
+export function resolveSignalingRelays(configured: string[], hints: readonly string[] = []) {
+  const validConfigured: string[] = [];
+  for (const value of configured) {
+    try {
+      const normalized = readRelayUrl(value, configured, true);
+      if (!validConfigured.includes(normalized)) validConfigured.push(normalized);
+    } catch {}
+  }
+  const loopbackOnly = validConfigured.length > 0 && validConfigured.every(isLoopbackRelay);
+  const validHints: string[] = [];
+  if (!loopbackOnly) {
+    for (const value of hints) {
+      if (validHints.length >= 4) break;
+      try {
+        const normalized = readRelayUrl(value, validConfigured, true);
+        if (
+          !validConfigured.includes(normalized) &&
+          !validHints.includes(normalized) &&
+          !NON_EPHEMERAL_SIGNALING_HOSTS.has(relayHost(normalized))
+        ) {
+          validHints.push(normalized);
+        }
+      } catch {}
+    }
+  }
+  const ephemeralConfigured = validConfigured.filter(
+    (url) => !NON_EPHEMERAL_SIGNALING_HOSTS.has(relayHost(url)),
+  );
+  const combined = [...ephemeralConfigured, ...validHints].slice(0, 8);
+  return combined.length ? combined : validConfigured.slice(0, 8);
+}
+
 const hex = z.string().regex(/^[a-f0-9]{64}$/);
-const openSchema = z
+const signalingSchema = z
   .object({
-    scope: z.discriminatedUnion('type', [
-      z.object({ type: z.literal('direct'), pubkey: hex }).strict(),
-      z
-        .object({
-          type: z.literal('room'),
-          room: z.string().min(1).max(256),
-          peers: z.array(hex).max(8).optional(),
-        })
-        .strict(),
-    ]),
-    channel: z.string().min(1).max(64).default('napplet'),
-    protocol: z.string().max(128).optional(),
-    ordered: z.boolean().default(true),
-    maxRetransmits: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+    relays: z.array(z.string().max(256)).max(16).optional(),
   })
-  .strict();
+  .optional();
+// Unknown top-level open options are ignored for forward compatibility with NAP-WEBRTC proposals.
+const openSchema = z.object({
+  scope: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('direct'), pubkey: hex }).strict(),
+    z
+      .object({
+        type: z.literal('room'),
+        room: z.string().min(1).max(256),
+        peers: z.array(hex).max(8).optional(),
+      })
+      .strict(),
+  ]),
+  channel: z.string().min(1).max(64).default('napplet'),
+  protocol: z.string().max(128).optional(),
+  ordered: z.boolean().default(true),
+  maxRetransmits: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  signaling: signalingSchema,
+});
 type Open = z.infer<typeof openSchema>;
 type Peer = {
   pc: RTCPeerConnection;
@@ -195,6 +259,7 @@ export class NappletWebrtc {
       } finally {
         probe.close();
       }
+      const sessionRelays = resolveSignalingRelays(this.relays, request.signaling?.relays);
       const session: Session = {
         id: crypto.randomUUID(),
         request,
@@ -204,7 +269,7 @@ export class NappletWebrtc {
         state: 'connecting',
         peers: new Map(),
         seen: new Set(),
-        pool: new ApplesauceRelayPool(this.relays, {
+        pool: new ApplesauceRelayPool(sessionRelays, {
           publishOptions: { timeout: 3000, retries: 0 },
         }),
         config,
@@ -223,10 +288,12 @@ export class NappletWebrtc {
             this.closeSession(session.id, 'Signaling unavailable'),
           );
       }, 0);
+      const { signaling: _hintedSignaling, ...sessionRequest } = request;
       return {
         session: {
           id: session.id,
-          ...request,
+          ...sessionRequest,
+          signaling: { relays: sessionRelays },
           state: session.state,
           maxPayloadBytes: WEBRTC_MAX_PAYLOAD,
         },
@@ -430,7 +497,12 @@ export class NappletWebrtc {
               await p.pc.setLocalDescription(await p.pc.createOffer());
               await this.gather(p.pc);
               p.offer = p.pc.localDescription!.sdp;
-              await this.publish(s, { type: 'offer', to: p.nonce, sdp: p.offer }, event.pubkey);
+              // Keep the peer alive if the initial publish fails transiently; the 2s loop retries p.offer.
+              await this.publish(
+                s,
+                { type: 'offer', to: p.nonce, sdp: p.offer },
+                event.pubkey,
+              ).catch(() => {});
             })
             .catch(() => this.removePeer(s, event.pubkey, p));
         }
@@ -453,7 +525,12 @@ export class NappletWebrtc {
             await this.gather(p.pc);
             p.answer = p.pc.localDescription!.sdp;
           }
-          await this.publish(s, { type: 'answer', to: p.nonce, sdp: p.answer }, event.pubkey);
+          // Keep p.answer so a retried offer resends it if a relay publish glitches transiently.
+          await this.publish(
+            s,
+            { type: 'answer', to: p.nonce, sdp: p.answer },
+            event.pubkey,
+          ).catch(() => {});
         } else if (body.type === 'answer' && s.self < event.pubkey && !p.pc.remoteDescription) {
           await p.pc.setRemoteDescription({ type: 'answer', sdp: body.sdp });
         }

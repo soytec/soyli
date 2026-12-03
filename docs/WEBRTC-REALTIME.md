@@ -20,9 +20,15 @@ The broadcast/queue semantics below are our explicit choices, consistent with
 
 ## App contract
 
-- `open({scope, channel, protocol?, ordered?, maxRetransmits?})` defaults to
-  reliable, ordered JSON-compatible delivery. The returned session reports the
-  actual `ordered`, optional `maxRetransmits`, and `maxPayloadBytes: 16384`.
+- `open({scope, channel, protocol?, ordered?, maxRetransmits?, signaling?})` defaults to
+  reliable, ordered JSON-compatible delivery. Unknown top-level options (such as
+  experimental proposal fields) are ignored for forward compatibility rather than
+  rejected. Optional `signaling.relays` hints are policy-filtered to public `wss://`
+  relays (up to 4 hints, 8 relays total), ignored in loopback-only local previews,
+  and relays known to refuse ephemeral kind `25050` (such as `relay.nos.social`,
+  `purplepag.es`, and `relay.nostr.wirednet.jp`) are omitted whenever another valid
+  signaling relay remains. The returned session reports the actual `ordered`,
+  optional `maxRetransmits`, `signaling: { relays }`, and `maxPayloadBytes: 16384`.
   Omitted `maxRetransmits` means reliable; `0` requests no retransmissions.
   A browser that rejects the options is probed with reliable ordered delivery
   instead, and that fallback is reported. Settings do not change with membership.
