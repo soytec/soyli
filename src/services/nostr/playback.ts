@@ -76,26 +76,36 @@ export function directReadPool(pool = new RelayPool()): PlaybackReadPool {
   };
 }
 
+function canonicalRelayUrl(raw: string): string {
+  try {
+    return new URL(raw).href;
+  } catch {
+    return raw;
+  }
+}
+
 /** Discovery relays are fallbacks. Public runtime hints are mediated by the host transport. */
 export class PlaybackNostr {
   private subscriptions = new Map<string, Subscription>();
   private scope = new Subscription();
   private closeReasons = new Map<string, string>();
   private closedIds = new Set<string>();
+  readonly relays: string[];
   readonly planner: OutboxRelayPlanner;
   readonly events: OutboxEventStore;
   constructor(
-    readonly relays: string[],
+    relays: string[],
     private send: Send,
     private pubkey: () => string | null,
     private pool: PlaybackReadPool = directReadPool(),
     private policy: { discloseRelayHints?: boolean; refreshMs?: number } = {},
   ) {
-    this.events = new OutboxEventStore(pool, relays);
-    this.planner = new OutboxRelayPlanner(relays, async (authors, timeoutMs, signal) => {
+    this.relays = [...new Set(relays.map(canonicalRelayUrl))];
+    this.events = new OutboxEventStore(pool, this.relays);
+    this.planner = new OutboxRelayPlanner(this.relays, async (authors, timeoutMs, signal) => {
       const result = await this.collect(
         [{ kinds: [10002], authors, limit: 32 }],
-        relays,
+        this.relays,
         timeoutMs,
         signal,
       );
@@ -121,6 +131,7 @@ export class PlaybackNostr {
     backfillLimit = 200,
     backfilled = { count: 0 },
   ) {
+    const canonicalRelays = [...new Set(relays.map(canonicalRelayUrl))];
     const group = new Subscription(),
       eose = new Set<string>(),
       healthyEose = new Set<string>(),
@@ -137,7 +148,7 @@ export class PlaybackNostr {
       }
     };
     group.add(clearSettle);
-    if (this.scope.closed || !relays.length) {
+    if (this.scope.closed || !canonicalRelays.length) {
       queueMicrotask(() => {
         done(
           true,
@@ -145,7 +156,7 @@ export class PlaybackNostr {
             this.scope.closed
               ? 'Player closed or account changed.'
               : 'No policy-allowed relay destinations are available.',
-            relays,
+            canonicalRelays,
           ),
         );
         if (live)
@@ -180,7 +191,8 @@ export class PlaybackNostr {
     // out the entire request deadline on one stalled public relay.
     let settleWindow = Infinity;
     const armGrace = () => {
-      if (live || complete || relays.length <= 1 || healthyEose.size === 0 || seen.size === 0) return;
+      if (live || complete || canonicalRelays.length <= 1 || healthyEose.size === 0 || seen.size === 0)
+        return;
       const desired = singleLimit !== undefined && seen.size >= singleLimit ? 150 : 400;
       if (desired >= settleWindow) return;
       clearSettle();
@@ -192,32 +204,33 @@ export class PlaybackNostr {
         group.unsubscribe();
       }, delay);
     };
-    const stream = defer(() => this.pool.req(relays, filters, { live, timeoutMs: timeout }))
+    const stream = defer(() => this.pool.req(canonicalRelays, filters, { live, timeoutMs: timeout }))
       .pipe(take(live ? Infinity : 2000), takeUntil(live ? NEVER : timer(timeout)))
       .subscribe({
         next: (message) => {
-          if (!relays.includes(message.from)) return;
+          const from = canonicalRelayUrl(message.from);
+          if (!canonicalRelays.includes(from)) return;
           messages++;
           if (message.type === 'EOSE' || message.type === 'CLOSED' || message.type === 'ERROR') {
             if (message.type === 'CLOSED' || message.type === 'ERROR') {
               failed = true;
-              closedRelays.add(message.from);
+              closedRelays.add(from);
               failureReason =
                 message.type === 'ERROR'
-                  ? readFailure('Relay request failed.', [message.from], message.error)
+                  ? readFailure('Relay request failed.', [from], message.error)
                   : readFailure(
                       'Relay closed subscription.',
-                      [message.from],
+                      [from],
                       message.reason ? new Error(message.reason) : undefined,
                     );
             } else {
-              healthyEose.add(message.from);
+              healthyEose.add(from);
             }
-            eose.add(message.from);
-            if (eose.size >= relays.length) {
+            eose.add(from);
+            if (eose.size >= canonicalRelays.length) {
               backfill = false;
               finish(failed, failed ? failureReason : undefined);
-              if (!live || closedRelays.size >= relays.length) {
+              if (!live || closedRelays.size >= canonicalRelays.length) {
                 group.unsubscribe();
                 if (live) terminal?.(failureReason);
               }
@@ -229,26 +242,26 @@ export class PlaybackNostr {
           try {
             const event = verifiedEvent(message.event);
             if (!matchFilters(filters, event) || event.created_at > Date.now() / 1000 + 600) return;
-            this.events.ingest(event, message.from);
+            this.events.ingest(event, from);
             if (seen.has(event.id)) {
               if (!live && this.policy.discloseRelayHints)
-                callback({ event, sidecar: { relayHints: [message.from] } });
+                callback({ event, sidecar: { relayHints: [from] } });
               return;
             }
             seen.add(event.id);
             if (live && seen.size > 2048) seen.delete(seen.values().next().value!);
-            if (live && backfill && !eose.has(message.from) && backfilled.count++ >= backfillLimit)
-              return;
+            if (live && backfill && !eose.has(from) && backfilled.count++ >= backfillLimit) return;
             callback({
               event,
-              ...(this.policy.discloseRelayHints
-                ? { sidecar: { relayHints: [message.from] } }
-                : {}),
+              ...(this.policy.discloseRelayHints ? { sidecar: { relayHints: [from] } } : {}),
             });
             if (!live && seen.size >= 200) {
               finish(
                 true,
-                readFailure('Verified event quota of 200 reached before relay EOSE.', relays),
+                readFailure(
+                  'Verified event quota of 200 reached before relay EOSE.',
+                  canonicalRelays,
+                ),
               );
               group.unsubscribe();
             } else if (!live) {
