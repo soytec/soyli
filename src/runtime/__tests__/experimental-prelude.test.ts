@@ -25,7 +25,7 @@ async function fixture() {
   const shim = await Bun.file(
     Bun.resolveSync('@napplet/shim/prelude.global', import.meta.dir),
   ).text();
-  runInNewContext(`${shim}\nNappletShimPrelude.install({domains:['llm']});`, {
+  const context: Record<string, unknown> = {
     window,
     MessageChannel: Channel,
     MessagePort: Port,
@@ -35,7 +35,10 @@ async function fixture() {
     crypto,
     setTimeout,
     clearTimeout,
-  });
+  };
+  runInNewContext(`${shim}\nNappletShimPrelude.install({domains:['llm']});`, context);
+  expect('NappletShimPrelude' in context).toBe(false);
+  expect(window.napplet.soyMouse).toBeUndefined();
   return { api: window.napplet.llm, sent, deltas, reply: (m: unknown) => receive(m) };
 }
 

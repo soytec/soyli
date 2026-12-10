@@ -1,7 +1,5 @@
-import { createMouseCapture, mouseProfile } from './mouse-capture.ts';
 import { NappletTools } from './webmcp/session.ts';
 import { shellActivity } from './shell-ui.ts';
-import { fipsHost } from './fips/host.ts';
 import type { InvoicePaymentBackend } from './invoice-payment-session.ts';
 import { cvmCheckout } from './cvm-payment-dialog.ts';
 import { LlmSession, type LlmService } from './llm-contract.ts';
@@ -57,7 +55,6 @@ export type HostOptions = {
   /** Disable even external-wallet checkout in untrusted review previews. */
   disableCvmPayments?: boolean;
   frame: HTMLIFrameElement;
-  mouseSurface?: HTMLElement;
   identity: string;
   manifestId: string;
   relays: string[];
@@ -71,8 +68,6 @@ export type HostOptions = {
   localServers?: string[];
   /** Trusted shell-side private content-addressed asset resolver (e.g. authenticated draft previews). */
   resolveResource?: (hash: string, signal: AbortSignal) => Promise<Uint8Array | undefined>;
-  /** Explicit loopback seed origins for isolated local tests; never frame supplied. */
-  localFipsSeeds?: string[];
   pubkey: string | null;
   prompt: (prompt: HostPrompt | null) => void;
   files: (files: ExportFile[]) => void;
@@ -96,6 +91,30 @@ export type HostOptions = {
 };
 export { NAPPLET_HELLO, revocationMessage, type NappletRevocation } from './revocation.ts';
 import { NAPPLET_HELLO, type NappletRevocation } from './revocation.ts';
+
+/** Ports already bound to a napplet session must never be reused by another frame. */
+const boundPorts = new WeakSet<MessagePort>();
+
+function closePorts(ports: readonly MessagePort[] | undefined) {
+  if (!ports) return;
+  for (const transferred of ports) {
+    try {
+      transferred?.close?.();
+    } catch {
+      /* Closing an already-closed or foreign port stub is best-effort. */
+    }
+  }
+}
+
+function hasNestedContext(win: Window | null | undefined): boolean {
+  if (!win) return false;
+  try {
+    return typeof win.length === 'number' && win.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 const envelope = z
   .object({
     type: z
@@ -226,13 +245,6 @@ export function attachNappletHost(options: HostOptions) {
           dismiss: () => complete(false),
         });
       });
-    const fips = fipsHost({
-      send: sendScoped,
-      approve: (value, signal) => choose('network', value, { signal }),
-      localSeeds: options.localFipsSeeds,
-      title: options.title,
-      address: `event:${options.manifestId}`,
-    });
     const consent = (kind: 'action' | 'upload', value: string, signal: AbortSignal) =>
       choose(kind, `${options.title ?? 'This napplet'} requests:\n${value}`, { signal });
     const actions = new NappletActions({
@@ -537,7 +549,6 @@ export function attachNappletHost(options: HostOptions) {
       pubkey,
       requests,
       handle,
-      fips,
       media,
       tools,
       diagnostics: () => webrtc?.diagnostics() ?? Promise.resolve([]),
@@ -558,7 +569,6 @@ export function attachNappletHost(options: HostOptions) {
         for (const fail of requests) fail(new Error(reason));
         requests.clear();
         answer?.(false);
-        fips.close(reason !== 'Identity changed');
         tools?.close();
         media.close();
         backend?.close();
@@ -590,7 +600,6 @@ export function attachNappletHost(options: HostOptions) {
     focused: () => document.activeElement === options.frame,
   });
   options.configuration?.(config);
-  const mouse = options.mouseSurface && createMouseCapture(options.frame, options.mouseSurface, send);
   const gamepad = new NappletGamepad({ frame: options.frame, send });
   const keys = new NappletKeys({
     send,
@@ -615,15 +624,6 @@ export function attachNappletHost(options: HostOptions) {
     const parsed = envelope.safeParse(data);
     if (!parsed.success) return;
     const message = parsed.data;
-    if (message.profile === mouseProfile && Object.keys(message).length === 2) {
-      if (message.type === 'mouse.offer') mouse?.offer();
-      else if (message.type === 'mouse.withdraw') mouse?.withdraw();
-      return;
-    }
-    if (message.type === 'resource.fips') {
-      account.fips.handle(message);
-      return;
-    }
     if (message.type === 'shell.ready') {
       if (environmentSent) return;
       environmentSent = true;
@@ -885,14 +885,22 @@ export function attachNappletHost(options: HostOptions) {
   const windowListener = (event: MessageEvent) => {
     if (!alive || !source || event.source !== source) return;
     const data = event.data as { type?: unknown } | null;
+    if (hasNestedContext(source)) {
+      closePorts(event.ports);
+      revoke('nested-context');
+      return;
+    }
     if (
       port ||
       event.origin !== 'null' ||
       typeof data !== 'object' ||
       data === null ||
       data.type !== NAPPLET_HELLO ||
-      event.ports.length !== 1
+      event.ports.length !== 1 ||
+      !event.ports[0] ||
+      boundPorts.has(event.ports[0])
     ) {
+      closePorts(event.ports);
       revoke(
         data?.type === NAPPLET_HELLO
           ? port
@@ -905,12 +913,23 @@ export function attachNappletHost(options: HostOptions) {
       return;
     }
     port = event.ports[0];
-    port.onmessage = (message) => handle(message.data);
+    boundPorts.add(port);
+    port.onmessage = (message) => {
+      if (hasNestedContext(source)) {
+        revoke('nested-context');
+        return;
+      }
+      handle(message.data);
+    };
     port.onmessageerror = () => revoke('port-closed');
     // Browsers that implement MessagePort close events report the document's end.
     port.addEventListener('close', () => revoke('port-closed'));
   };
   const loadListener = () => {
+    if (hasNestedContext(source)) {
+      revoke('nested-context');
+      return;
+    }
     if (++loads > 1) revoke('second-load');
   };
   const revoke = (reason: NappletRevocation) => {
@@ -930,7 +949,6 @@ export function attachNappletHost(options: HostOptions) {
     window.removeEventListener('message', windowListener);
     options.frame.removeEventListener?.('load', loadListener);
     account.close('Player closed');
-    mouse?.close();
     gamepad.close();
     config.close();
     keys.close();
@@ -945,7 +963,6 @@ export function attachNappletHost(options: HostOptions) {
     diagnostics: () => (alive ? account.diagnostics() : Promise.resolve([])),
     updateIdentity(pubkey: string | null) {
       if (!alive || account.pubkey === pubkey) return;
-      mouse?.withdraw();
       account.close('Identity changed');
       options.files([]);
       account = createAccount(pubkey);

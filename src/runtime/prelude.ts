@@ -1,7 +1,7 @@
 import { RUNTIME_DOMAINS } from './capabilities.ts';
 import { validateConfigSchema } from './config-schema.ts';
 import { createWebmcpBinding } from './webmcp/binding.ts';
-import { createFipsBinding } from './fips/binding.ts';
+import { renderNappletRealmLock } from './realm-lock.ts';
 
 /**
  * Interim WebRTC removal from the pending NIP-5D revision (dskvr/nips PR 16/17).
@@ -125,7 +125,6 @@ export function nappletPrelude(
   shim: string,
   declaration?: { schema?: unknown },
   slots = hostGamepadSlots(),
-  mouseCapture = false,
 ) {
   let schema = null;
   try {
@@ -150,6 +149,6 @@ export function nappletPrelude(
       },
     });
   })();`;
-  const options = `{mouseCapture:${mouseCapture},domains:${JSON.stringify(RUNTIME_DOMAINS)},resourceProfile:(${createFipsBinding.toString()}),toolProfile:(${createWebmcpBinding.toString()})}`;
-  return `${WEBRTC_REMOVAL}\n${shim}\nglobalThis.NappletShimPrelude.install(${options});\n${nativeGamepadCompatibility(slots)};\n${config}`;
+  const options = `{domains:${JSON.stringify(RUNTIME_DOMAINS)},toolProfile:(${createWebmcpBinding.toString()})}`;
+  return `${WEBRTC_REMOVAL}\n${renderNappletRealmLock()}\n${shim}\nglobalThis.NappletShimPrelude.install(${options});\n${nativeGamepadCompatibility(slots)};\n${config}`;
 }

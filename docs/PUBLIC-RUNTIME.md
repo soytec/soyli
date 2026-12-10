@@ -1,10 +1,13 @@
 # Napplet playback profile
 
-The 2026-11-02 source uses profile `space-playback-8` (not yet deployed/released).
+The 2026-12-10 `0.37.0` release uses profile `space-playback-10-nip5d-hardened`.
 Each napplet's identity is bound to the MessagePort from its bootstrap's single
-`napplet.hello`; replacement evidence closes the port, revokes every grant and
-removes the frame. See [PROTOCOL.md](PROTOCOL.md). The 2026-10-27 changes below
-remain in effect.
+`napplet.hello`; replacement evidence (including `nested-context` when
+`contentWindow.length > 0`) closes the port, revokes every grant and removes the
+frame. Verified HTML is statically scanned before `srcdoc` creation and hardened
+at runtime against child browsing contexts and `dns-prefetch`/`preconnect`/`prerender`
+resource hints under `PLAYER_CSP` (with Trusted Types `'default'`). See
+[PROTOCOL.md](PROTOCOL.md). The earlier checkpoints below remain historical context.
 Operations no longer wait for optional SHELL initialization; `shell.supports`
 checks installed namespaces immediately. Account and frame authority are unchanged.
 NAP-MEDIA now coordinates napplet-owned audio alongside shell-owned streams;
@@ -346,19 +349,9 @@ fix and passes with arrow/WASD movement, text editing, unregister/reload, requir
 capability admission and Escape exit with retained game state. Deployment evidence
 is tracked separately from implementation.
 
-### Relative mouse input for games
+### Relative mouse input for games (retired in `0.37.0`)
 
-In the public player and soyLI local preview, a game can offer **Capture mouse** during
-play. Clicking the shell button locks the cursor and lets players turn past either edge
-of the screen. Esc releases it. Focus loss, a blocking dialog, account changes, and
-closing the player also release capture. The game receives a state change so it can
-pause. Keyboard focus stays inside the game.
-
-This optional Soy extension (`soy.mouse/1`) is independent of the NIP-5D sandbox.
-Feature-detect `window.napplet?.soyMouse`. Call `offer(listener)` at the start of play
-and call the returned handle's `close()` when leaving play. The listener receives
-`mouse.state` with `captured`, then `mouse.input` with relative `dx`, `dy` and a
-`buttons` mask (primary 1, secondary 2). Motion is combined once per animation frame
-and clamped to ±8192 per axis per batch. Button transitions flush immediately.
-A game must remain usable if the API is absent, capture is declined or the browser
-cannot lock the pointer. Review frames do not offer capture.
+The non-standard `soy.mouse/1` (`window.napplet.soyMouse`) extension was retired in
+`0.37.0` to keep `window.napplet` strictly compliant with NIP-5D bare-domain hygiene.
+Games that previously feature-detected `window.napplet?.soyMouse` fall back cleanly to
+standard pointer/button controls inside the sandbox.

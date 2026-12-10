@@ -8,6 +8,7 @@ export function fakeNappletFrame(shell = fakeShellWindow()) {
   const { window, listeners: messageListeners } = shell;
   const loadListeners = new Set<() => void>();
   const contentWindow = {
+    length: 0,
     postMessage() {
       throw new Error('NAP messages must not be sent via iframeWindow.postMessage');
     },

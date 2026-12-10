@@ -1,5 +1,19 @@
 # Napplet interoperability and publishing contract
 
+## NIP-5D security hardening and FIPS / soyMouse retirement — 2026-12-10 (`0.37.0`)
+
+Transport, Identity, CSP, and Security Considerations now follow NIP-5D
+[nostr-protocol/nips PR 2303 at `66f6f1b`](https://github.com/dskvr/nips/blob/66f6f1b61f792e502f2b7dee2ab7cdb583fe21f9/5D.md)
+(runtime profile `space-playback-10-nip5d-hardened`).
+
+- **Child browsing context prevention and detection (NIP-5D §Identity):**
+  - Static admission (`markup-scan.ts`) refuses verified HTML that declares nested browsing contexts (`iframe`, `frame`, `frameset`, `object`, `embed`, `portal`, `fencedframe`) or disallowed resource hints (`dns-prefetch`, `preconnect`, `prerender`), including inside `<template>` and declarative shadow roots.
+  - Runtime realm lock (`realm-lock.ts`) runs before napplet code, removes `XSLTProcessor`, pins DOM element/document factories, `DOMParser.prototype.parseFromString`, `<link rel>` attribute/token-list APIs, `setHTMLUnsafe`/`parseHTMLUnsafe`, and enforces HTML sink guards via Trusted Types (`require-trusted-types-for 'script'; trusted-types default`) with a Svelte-5-compatible stand-in `createPolicy` on Trusted Types engines and pinned DOM sink wrappers on non-Trusted-Types engines.
+  - Host tripwire (`host.ts`) treats `iframe.contentWindow.length > 0` on `napplet.hello`, `load`, and every `port.onmessage` as replacement evidence, revoking with `nested-context`.
+- **Port hygiene (NIP-5D §Transport / §Identity):** Every rejected window-level message closes any transferred `MessagePort`s, and a module-level `WeakSet<MessagePort>` prevents reusing a previously bound port across frames.
+- **CSP baseline & namespace hygiene:** `PLAYER_CSP` sets `media-src 'none'`, explicit `child-src 'none'`, explicit `manifest-src 'none'`, and `require-trusted-types-for 'script'; trusted-types default` (retaining `font-src data: blob:` for Blob fonts). The patched `@napplet/shim@0.35.0` prelude defines `globalThis.NappletShimPrelude` as configurable/non-enumerable and deletes it on `install()`.
+- **Retired extensions:** Experimental `soy.fips/1` (including `@fips/*` and `@hashtree/core` dependencies) and `soy.mouse/1` (`window.napplet.soyMouse`) are removed from the runtime, host, prelude, and creator kit; `window.napplet` exposes only bare domain names.
+
 ## Experimental NAP-LLM reference — not deployed
 
 The optional [NAP-LLM draft](proposals/NAP-LLM.md) and [reference implementation](LLM.md)
@@ -536,22 +550,12 @@ recipient discovery are reused. Pending invoice recovery recognizes proposal
 roots/updates and preserves existing address-scoped payments. No automatic split
 payments, Git-author payment inference or napplet-frame wallet access is added.
 
-## Experimental FIPS resource profile — 2026-11-10, not deployed
+## Experimental FIPS resource profile — 2026-11-10 (retired in `0.37.0`)
 
-[Contract mapping and evidence](FIPS-RESOURCES.md) records the shared web/soyLI
-implementation of `soy.fips/1`, with a matching injected binding and network-free
-application adapter. OUTBOX remains the standard discovery surface. The installed
-RESOURCE Blob/`requests` binding remains unchanged; current PR 80's base64/`urls`
-text is not silently adopted. MESH PR 122 does not provide public blob bodies or
-Atlas operation RPC. Exact compatible pins and remaining standardization gaps
-are in that mapping. No new standard NAP name or manifest domain is advertised.
-
-Public roots/providers require shell approval without login; verified descendant
-reads and root-pinned Atlas v1 operations use separate permissions. Opaque frames,
-private ports, equal publisher policy and existing NIP-5D identity remain intact.
-Frame/account changes revoke grants, transport identities and cached authority.
-The Atlas companion imports no dormant direct-network implementation. This is
-experimental source integration, not independent-shell conformance or rollout.
+The experimental `soy.fips/1` browser resource profile and its `@fips/*` / `@hashtree/core`
+dependencies were removed in `0.37.0` because browser-side FIPS transports have no practical
+web playback surface. Standard `NAP-RESOURCE` (`data:`, `https:`, `blossom:`) and `OUTBOX`
+remain the supported resource and discovery surfaces.
 
 ## WebRTC delivery proposal update — 2026-11-11
 

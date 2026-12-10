@@ -120,6 +120,9 @@ test('VALUE amendment is not exposed as a runtime or iframe capability', () => {
   expect([...RUNTIME_DOMAINS]).not.toContain('value');
   expect(HOST_REQUESTS.has('value.send')).toBe(false);
   const prelude = nappletPrelude('/* fixture shim */');
-  expect(prelude).not.toContain('"value"');
-  expect(prelude).toContain('"llm"');
+  const domainsMatch = /domains:(\[[^\]]*\])/.exec(prelude);
+  expect(domainsMatch).not.toBeNull();
+  const domains = JSON.parse(domainsMatch![1]) as string[];
+  expect(domains).not.toContain('value');
+  expect(domains).toContain('llm');
 });

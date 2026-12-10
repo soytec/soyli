@@ -1,5 +1,7 @@
 import { blossomBytes, readBytes } from '#src/helpers/bytes.ts';
 import { MAX_READ_ARTIFACT_BYTES, sha256 } from '#src/protocol/artifact.ts';
+import { assertNappletHasNoFrame, assertNappletHasNoResourceHint } from './markup-scan.ts';
+import { TRUSTED_TYPES_CSP } from './realm-lock.ts';
 
 export const PLAYER_SANDBOX = 'allow-scripts';
 /**
@@ -19,8 +21,7 @@ export const PLAYER_ALLOW = [
     'deferred-fetch-minimal',
   ].map((feature) => `${feature} 'none'`),
 ].join('; ');
-export const PLAYER_CSP =
-  "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+export const PLAYER_CSP = `default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data: blob:; media-src 'none'; connect-src 'none'; worker-src 'none'; child-src 'none'; frame-src 'none'; object-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; ${TRUSTED_TYPES_CSP}`;
 
 export async function verifiedDocument(
   bytes: Uint8Array,
@@ -34,6 +35,8 @@ export async function verifiedDocument(
   if ((await sha256(bytes)) !== expectedHash)
     throw new Error('The downloaded creation does not match its expected hash.');
   const html = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  assertNappletHasNoFrame(html);
+  assertNappletHasNoResourceHint(html);
   const bootstrap = typeof prelude === 'function' ? prelude(html) : prelude;
   // The first CSP constrains every later policy. The opaque iframe has no host cookies or signer.
   return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${PLAYER_CSP}"><meta name="referrer" content="no-referrer"><script>${bootstrap.replace(/<\/script/gi, '<\\/script')}</script>${html}`;

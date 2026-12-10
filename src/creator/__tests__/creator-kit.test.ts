@@ -323,17 +323,9 @@ test('game-facing skills explain the NAP-GAMEPAD draft and the getGamepads shim'
   expect(installed['docs/napplet-space.md']).toContain('napplet/naps/pull/130');
 });
 
-test('FIPS authoring ships a network-free adapter and accurately declares its experimental boundary', async () => {
-  const directory = await mkdtemp(join(root, 'fips-guidance-'));
-  const installed = await installCreatorSkills(directory);
-  expect(installed.updated).toContain('docs/napplet-fips.md');
-  const guide = await readFile(join(directory, 'docs/napplet-fips.md'), 'utf8');
-  expect(guide).toContain('not a\nstandard NAP');
-  expect(guide).toContain('without requiring a login');
-  const helper = await readFile(join(directory, 'docs/examples/fips-resource-client.ts'), 'utf8');
-  expect(helper).toContain('soy.fips/1');
-  expect(helper).not.toMatch(/\b(fetch|WebSocket|EventSource)\s*\(/);
-  expect(await readFile(join(directory, 'docs/napplet-space.md'), 'utf8')).toContain(
-    'docs/napplet-fips.md',
-  );
+test('retired FIPS guidance and helper are no longer shipped in creator skills', () => {
+  const installed = creatorSkills();
+  expect(installed['docs/napplet-fips.md']).toBeUndefined();
+  expect(installed['docs/examples/fips-resource-client.ts']).toBeUndefined();
+  expect(installed['docs/napplet-space.md']).not.toContain('docs/napplet-fips.md');
 });
