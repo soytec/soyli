@@ -104,3 +104,32 @@ test('multi-relay outbox.query reports complete when all relays finish and incom
     nostr.close();
   }
 });
+
+test('PlaybackNostr normalizes bare relay URLs without trailing slash to match pool message.from', async () => {
+  const event = signedProfile();
+  const pool: PlaybackReadPool = {
+    req() {
+      return new Observable<ReadMessage>((observer) => {
+        setTimeout(() => {
+          observer.next({ type: 'EVENT', from: 'wss://relay.example/', event });
+          observer.next({ type: 'EOSE', from: 'wss://relay.example/' });
+        }, 5);
+      });
+    },
+    close() {},
+  };
+
+  const nostr = new PlaybackNostr(['wss://relay.example'], () => {}, () => null, pool);
+  try {
+    const reply = (await nostr.handle({
+      type: 'relay.query',
+      id: 'q-bare',
+      filters: [{ kinds: [0], limit: 1 }],
+    })) as { events: { event: { id: string } }[]; error?: string };
+    expect(reply.error).toBeUndefined();
+    expect(reply.events).toHaveLength(1);
+    expect(reply.events[0].event.id).toBe(event.id);
+  } finally {
+    nostr.close();
+  }
+});
