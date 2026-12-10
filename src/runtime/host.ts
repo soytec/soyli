@@ -4,12 +4,13 @@ import type { InvoicePaymentBackend } from './invoice-payment-session.ts';
 import { cvmCheckout } from './cvm-payment-dialog.ts';
 import { LlmSession, type LlmService } from './llm-contract.ts';
 import type { ThemeSource } from './appearance.ts';
-import { blossomBytes, downloadBytes, readBytes } from '#src/helpers/bytes.ts';
+import { blossomBytes, downloadBytes } from '#src/helpers/bytes.ts';
 import { resourceMime } from '#src/helpers/resource-mime.ts';
 import { MAX_RESOURCE_BYTES } from '#src/helpers/resource-limits.ts';
 import { z } from 'zod';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
+import { base64 } from '@scure/base';
 import { redactDiagnostic } from '#src/diagnostics.ts';
 import { HOST_REQUESTS, RUNTIME_DOMAINS } from './capabilities.ts';
 import { scopedStorage } from './storage.ts';
@@ -114,6 +115,87 @@ function hasNestedContext(win: Window | null | undefined): boolean {
     return false;
   }
 }
+
+const RESOURCE_ERROR_CODES = new Set([
+  'invalid-request',
+  'not-found',
+  'blocked-by-policy',
+  'timeout',
+  'too-large',
+  'unsupported-scheme',
+  'decode-failed',
+  'network-error',
+  'quota-exceeded',
+]);
+
+function resourceErrorCode(error: unknown, detail: string) {
+  if (error instanceof z.ZodError) return 'invalid-request';
+  if (RESOURCE_ERROR_CODES.has(detail)) return detail;
+  if (error instanceof Error && error.name === 'TimeoutError') return 'timeout';
+  return 'blocked-by-policy';
+}
+
+function parseBlossomResourceUrl(url: string): { digest: string; hints: string[] } | null {
+  const legacy = /^blossom:sha256:([a-f0-9]{64})$/.exec(url);
+  if (legacy) return { digest: legacy[1], hints: [] };
+  const bud10 = /^blossom:([a-f0-9]{64})(?:\.[^/?#\s]+)?(?:\?([^#]*))?$/.exec(url);
+  if (!bud10) return null;
+  const params = new URLSearchParams(bud10[2] ?? '');
+  const hints = params
+    .getAll('xs')
+    .slice(0, 8)
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry) => (/^https?:\/\//i.test(entry) ? entry : `https://${entry}`));
+  return { digest: bud10[1], hints };
+}
+
+function decodeDataUrl(url: string, maxBytes: number): Uint8Array {
+  const comma = url.indexOf(',');
+  if (comma < 0) throw new Error('invalid-request');
+  const meta = url.slice('data:'.length, comma);
+  const body = url.slice(comma + 1);
+  const parts = meta.split(';').filter((part) => part.length > 0);
+  const isBase64 = parts.some((part) => part.toLowerCase() === 'base64');
+  if (isBase64) {
+    let cleaned: string;
+    try {
+      cleaned = decodeURIComponent(body).replace(/[\t\n\f\r ]+/g, '');
+    } catch {
+      throw new Error('decode-failed');
+    }
+    if ((cleaned.length * 3) / 4 > maxBytes + 3) throw new Error('too-large');
+    let decoded: string;
+    try {
+      decoded = atob(cleaned);
+    } catch {
+      throw new Error('decode-failed');
+    }
+    if (decoded.length > maxBytes) throw new Error('too-large');
+    const bytes = new Uint8Array(decoded.length);
+    for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+    return bytes;
+  }
+  const out: number[] = [];
+  const encoder = new TextEncoder();
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '%' && /^[0-9a-fA-F]{2}$/.test(body.slice(i + 1, i + 3))) {
+      out.push(Number.parseInt(body.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      for (const byte of encoder.encode(ch)) out.push(byte);
+    }
+    if (out.length > maxBytes) throw new Error('too-large');
+  }
+  return new Uint8Array(out);
+}
+
+const resourceUrlInput = z
+  .string()
+  .min(1)
+  .max(256 * 1024)
+  .refine((url) => url.startsWith('data:') || url.length <= 4096, 'Resource URL too long');
 
 const envelope = z
   .object({
@@ -363,18 +445,19 @@ export function attachNappletHost(options: HostOptions) {
     });
     options.media?.(media);
     const resource = async (input: unknown, signal: AbortSignal) => {
-      const request = z
-        .object({
-          url: z.string().max(4096),
-          servers: z.array(z.string().max(2048)).max(8).optional(),
-        })
-        .strict()
-        .parse(input);
+      const url = resourceUrlInput.parse(input);
       if (++resourceCalls > 60 || resourceBytes >= 128 * 1024 * 1024)
         throw new Error('quota-exceeded');
       return resourceQueue.run(signal, async () => {
-        const digest = /^blossom:sha256:([a-f0-9]{64})$/.exec(request.url)?.[1];
-        const servers = [...new Set([...(request.servers ?? []), ...(options.servers ?? [])])];
+        const blossom = url.startsWith('blossom:') ? parseBlossomResourceUrl(url) : null;
+        if (url.startsWith('blossom:') && !blossom) throw new Error('invalid-request');
+        const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url);
+        const scheme = schemeMatch?.[1].toLowerCase();
+        if (!scheme) throw new Error('invalid-request');
+        if (!['blossom', 'data', 'https', 'http'].includes(scheme))
+          throw new Error('unsupported-scheme');
+        const digest = blossom?.digest;
+        const servers = [...new Set([...(blossom?.hints ?? []), ...(options.servers ?? [])])];
         let privateBytes: Uint8Array | undefined;
         if (digest && options.resolveResource) {
           const resolved = await options.resolveResource(digest, signal);
@@ -389,14 +472,14 @@ export function attachNappletHost(options: HostOptions) {
         const bytes = digest
           ? (privateBytes ??
             (await blossomBytes(digest, servers, signal, MAX_RESOURCE_BYTES, options.localServers)))
-          : request.url.startsWith('data:')
-            ? await readBytes(await fetch(request.url, { signal }), MAX_RESOURCE_BYTES)
-            : await downloadBytes(request.url, signal, MAX_RESOURCE_BYTES, options.localServers);
-        const blob = new Blob([new Uint8Array(bytes)], { type: resourceMime(bytes, !!digest) });
-        resourceBytes += blob.size;
-        if (blob.size > MAX_RESOURCE_BYTES || resourceBytes > 128 * 1024 * 1024)
+          : scheme === 'data'
+            ? decodeDataUrl(url, MAX_RESOURCE_BYTES)
+            : await downloadBytes(url, signal, MAX_RESOURCE_BYTES, options.localServers);
+        const mime = resourceMime(bytes, !!digest);
+        resourceBytes += bytes.byteLength;
+        if (bytes.byteLength > MAX_RESOURCE_BYTES || resourceBytes > 128 * 1024 * 1024)
           throw new Error('quota-exceeded');
-        return { blob, mime: blob.type };
+        return { blob: base64.encode(bytes), mime };
       });
     };
     const llm = new LlmSession(
@@ -473,6 +556,7 @@ export function attachNappletHost(options: HostOptions) {
         return publish(message);
       }
       if (domain === 'relay' || domain === 'outbox') return nostr.handle(message);
+      if (domain === 'count') return nostr.count(message);
       if (domain === 'upload') return uploads.handle(message);
       if (
         domain === 'lists' ||
@@ -496,9 +580,8 @@ export function attachNappletHost(options: HostOptions) {
         return {
           info: {
             schemes: ['data', 'https', 'blossom'].map((scheme) => ({ scheme, enabled: true })),
-            maxBytes: 10 * 1024 * 1024,
+            maxBytes: MAX_RESOURCE_BYTES,
             maxUrls: 16,
-            maxServers: 8,
           },
         };
       if (type === 'resource.bytes' || type === 'resource.bytesMany') {
@@ -508,33 +591,28 @@ export function attachNappletHost(options: HostOptions) {
         resources.set(id, controller);
         const signal = AbortSignal.any([controller.signal, lifetime.signal]);
         try {
-          if (type === 'resource.bytes')
-            return await resource(
-              { url: message.url, ...(message.servers ? { servers: message.servers } : {}) },
-              signal,
-            );
-          const inputs = z
-            .array(
-              z
-                .object({
-                  url: z.string().max(4096),
-                  servers: z.array(z.string().max(2048)).max(8).optional(),
-                })
-                .strict(),
-            )
-            .min(1)
-            .max(16)
-            .parse(message.requests);
+          if (type === 'resource.bytes') return await resource(message.url, signal);
+          const urls = z.array(resourceUrlInput).min(1).max(16).parse(message.urls);
           // Sequential bulk delivery avoids multiplying the per-frame concurrent request cap.
           const items = [];
-          for (const input of inputs) {
+          for (const url of urls) {
             try {
-              items.push({ ok: true, url: input.url, ...(await resource(input, signal)) });
+              items.push({ ok: true, url, ...(await resource(url, signal)) });
             } catch (error) {
+              const detail = redactDiagnostic(
+                error instanceof z.ZodError
+                  ? 'Invalid request'
+                  : error instanceof Error
+                    ? error.message
+                    : 'network-error',
+                1600,
+              );
+              const code = resourceErrorCode(error, detail);
               items.push({
                 ok: false,
-                url: input.url,
-                error: error instanceof Error ? error.message : 'network-error',
+                url,
+                error: code,
+                ...(detail !== code ? { message: detail } : {}),
               });
             }
           }
@@ -802,17 +880,22 @@ export function attachNappletHost(options: HostOptions) {
         scope.send({
           type: `${message.type}.error`,
           id: message.id,
-          error: [
-            'quota-exceeded',
-            'too-large',
-            'unsupported-scheme',
-            'blocked-by-policy',
-            'timeout',
-            'network-error',
-          ].includes(detail)
-            ? detail
-            : 'blocked-by-policy',
+          error: resourceErrorCode(error, detail),
           message: detail,
+        });
+      else if (message.type.startsWith('cvm.'))
+        scope.send({
+          type: `${message.type}.result`,
+          id: message.id,
+          error: detail,
+        });
+      else if (message.type.startsWith('count.'))
+        scope.send({
+          type: `${message.type}.result`,
+          id: message.id,
+          ok: false,
+          error: error instanceof z.ZodError ? 'invalid-request' : 'relay-error',
+          reason: detail,
         });
       else {
         scope.send({

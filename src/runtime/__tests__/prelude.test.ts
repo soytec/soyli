@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { WEBRTC_REMOVAL, nappletPrelude } from '../prelude.ts';
+import { DOMAIN_METADATA, RUNTIME_DOMAINS, describeDomain } from '../capabilities.ts';
 
 test('interim WebRTC removal pins every RTC global and vendor alias as undefined', () => {
   const realm: Record<string, unknown> = {
@@ -52,4 +53,19 @@ test('the bootstrap removes WebRTC first and leaves all messaging, including SHE
   expect(prelude).not.toContain('soyMouse');
   expect(prelude).not.toContain('postMessage');
   expect(prelude).not.toContain("addEventListener('message'");
+});
+
+test('capability metadata covers all runtime domains and gracefully falls back for unknown IDs', () => {
+  expect(RUNTIME_DOMAINS).toContain('count');
+  for (const domain of RUNTIME_DOMAINS) {
+    expect(DOMAIN_METADATA[domain]).toBeDefined();
+    expect(describeDomain(domain)).toMatchObject({ id: domain, supported: true });
+  }
+  expect(describeDomain('inc')).toMatchObject({ id: 'inc', supported: false });
+  expect(describeDomain('custom-experimental')).toEqual({
+    id: 'custom-experimental',
+    label: 'custom-experimental',
+    summary: 'Capability domain "custom-experimental"',
+    supported: false,
+  });
 });

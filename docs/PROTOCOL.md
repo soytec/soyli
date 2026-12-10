@@ -1,5 +1,41 @@
 # Napplet interoperability and publishing contract
 
+## `@napplet/shim` `0.43.1` migration, NAP-COUNT, and playback bounds — 2026-12-10 (`0.38.0`)
+
+Runtime profile advances to `space-playback-11-shim-043` while keeping NIP-5D
+[nostr-protocol/nips PR 2303 at `66f6f1b`](https://github.com/dskvr/nips/blob/66f6f1b61f792e502f2b7dee2ab7cdb583fe21f9/5D.md)
+security hardening (`markup-scan.ts`, `realm-lock.ts`, Trusted Types `default`,
+nested-context revocation, single-use `boundPorts`, zero FIPS/soyMouse) completely intact.
+
+- **Pinned upstream packages:** `@napplet/shim@0.43.1` with transitive `@napplet/nap@0.45.1`
+  and `@napplet/core@0.46.0`. Upstream `0.43.1` now natively includes `NappletShimPrelude`
+  self-deletion, `webrtc.sendBytes`, and `llm.delta` block deltas; the local patch
+  `patches/@napplet%2Fshim@0.43.1.patch` retains only transport intrinsic capture
+  (`MessagePort.prototype.postMessage`, `MessageEvent.prototype.data`), pre-aborted
+  `llm.generate` short-circuiting, and the optional `soy.webmcp/1` `toolProfile` hook.
+- **Migrated wire shapes:**
+  - `resource`: `resource.bytes.result` and `resource.bytesMany.result` carry canonical
+    padded RFC 4648 base64 (`ResourceBytes`); `resource.bytesMany` takes `urls: string[]`;
+    `blossom:` accepts both BUD-10 URIs (`blossom:<sha256>[.<ext>][?xs=...]`) and legacy
+    `blossom:sha256:<sha256>`; `data:` URLs are decoded host-side under policy and MIME sniffing.
+  - `cvm.registry`: `has`/`describe`/`call` accept `selector: CvmRegistrySelector`
+    (`{ family?, schemaHash? }`) with CEP-15 `schemaHash` matching and `schemaHashes` on
+    entries (plus backwards-compatible bare string `selector` normalization for existing
+    published napplets); `list` accepts `category` and `schemaHash`.
+  - `media`: emits terminal `media.session.ended` once per retired session (`destroyed` / `policy`)
+    and optional `reason` on `media.state` and `media.command`.
+  - `intent`: `IntentDelivery` remains `{ sender, archetype, action, convention, payload? }`
+    (no `id` field in `@napplet/core@0.46.0` / `@napplet/nap@0.45.1`).
+- **Added domain (`count`):** `RUNTIME_DOMAINS` adds `count` (`count.query` via NIP-45 `COUNT`
+  against host-allowed relays with bounded timeouts, optional HLL merging, and explicit
+  exact/approximate handling). `inc`, `dm`, `ble`, `serial`, `torrent`, `soulseek`, `notify`,
+  `blossom`, `navigation`, `catalog`, and `value` remain deferred.
+- **Relay/outbox read bounds (`PlaybackNostr`):** accepts `options.limit` `0..5000` (`0` =
+  live-only subscribe with zero backfill), optional `filter.limit` (`0..5000`, propagating
+  `options.limit` rather than injecting `default(50)`), `options.timeoutMs` up to `30000`,
+  scaled verified-event/message bounds, and an idle-debounced multi-relay post-EOSE grace
+  window so a fast empty relay never truncates a healthy streaming relay mid-transfer.
+
 ## NIP-5D security hardening and FIPS / soyMouse retirement — 2026-12-10 (`0.37.0`)
 
 Transport, Identity, CSP, and Security Considerations now follow NIP-5D

@@ -16,6 +16,7 @@ const stateSchema = z.object({
   position: z.number().finite().nonnegative().optional(),
   duration: z.number().finite().nonnegative().optional(),
   volume: z.number().finite().min(0).max(1).optional(),
+  reason: z.string().max(64).optional(),
 });
 const createSchema = z.object({
   id: z.string().min(1).max(128),
@@ -92,7 +93,7 @@ export class NappletMedia {
     );
     this.listeners.forEach((fn) => fn());
   }
-  private sendState(session: ShellSession) {
+  private sendState(session: ShellSession, reason?: string) {
     if (!this.alive || !this.sessions.has(session.id)) return;
     session.volume = session.audio.volume;
     this.options.send({
@@ -104,7 +105,18 @@ export class NappletMedia {
         ? { duration: session.audio.duration }
         : {}),
       volume: session.volume,
+      ...(reason ? { reason } : {}),
     });
+    this.changed();
+  }
+  private retireSession(session: Session, reason: string) {
+    if (!this.sessions.delete(session.id)) return;
+    if (session.owner === 'shell') session.revision++;
+    session.cleanup();
+    if (focused === session) focused = undefined;
+    if (this.alive) {
+      this.options.send({ type: 'media.session.ended', sessionId: session.id, reason });
+    }
     this.changed();
   }
   private controls(session: Session) {
@@ -143,7 +155,12 @@ export class NappletMedia {
           actions: [...new Set(input.capabilities ?? [])],
           cleanup: () => {},
           pause: () =>
-            this.command(session.id, session.actions.includes('pause') ? 'pause' : 'stop'),
+            this.command(
+              session.id,
+              session.actions.includes('pause') ? 'pause' : 'stop',
+              undefined,
+              'focus-lost',
+            ),
         };
         this.sessions.set(session.id, session);
         result({ sessionId: session.id, owner: 'napplet' });
@@ -180,14 +197,14 @@ export class NappletMedia {
         actions: [...actions],
         revision: 0,
         cleanup: () => {},
-        pause: () => this.command(session.id, 'pause'),
+        pause: () => this.command(session.id, 'pause', undefined, 'focus-lost'),
       };
       const events = new AbortController();
-      const state = (status: Status) => {
+      const state = (status: Status, reason?: string) => {
         if (!this.sessions.has(session.id)) return;
         session.status = status;
         if (status === 'playing') session.error = undefined;
-        this.sendState(session);
+        this.sendState(session, reason);
       };
       audio.addEventListener('playing', () => state('playing'), { signal: events.signal });
       audio.addEventListener(
@@ -204,12 +221,12 @@ export class NappletMedia {
         },
         { signal: events.signal },
       );
-      audio.addEventListener('ended', () => state('stopped'), { signal: events.signal });
+      audio.addEventListener('ended', () => state('stopped', 'ended'), { signal: events.signal });
       audio.addEventListener(
         'error',
         () => {
           session.error = 'Audio unavailable. Check the stream or retry.';
-          state('stopped');
+          state('stopped', 'error');
         },
         { signal: events.signal },
       );
@@ -291,7 +308,7 @@ export class NappletMedia {
       this.sendState(session);
     }
   }
-  command = (id: string, action: string, value?: unknown) => {
+  command = (id: string, action: string, value?: unknown, reason?: string) => {
     const session = this.sessions.get(id);
     if (!session || !this.alive) return;
     if (!session.actions.includes(action)) return;
@@ -308,6 +325,7 @@ export class NappletMedia {
         sessionId: id,
         action,
         ...(['volume', 'seek'].includes(action) ? { value } : {}),
+        ...(reason ? { reason } : {}),
       });
       // Commands are requests. Only the playback owner may report the new state.
       return;
@@ -332,7 +350,7 @@ export class NappletMedia {
       session.audio.load();
     }
     if (focused === session) focused = undefined;
-    this.sendState(session);
+    this.sendState(session, reason);
   };
   handle(message: Record<string, unknown>) {
     if (!this.alive) return;
@@ -372,11 +390,7 @@ export class NappletMedia {
       }
     }
     if (message.type === 'media.session.destroy') {
-      this.sessions.delete(session.id);
-      if (session.owner === 'shell') session.revision++;
-      session.cleanup();
-      if (focused === session) focused = undefined;
-      this.changed();
+      this.retireSession(session, 'destroyed');
     }
     // Reports for shell-owned sessions and commands from a napplet to its own
     // napplet-owned session never reverse the declared ownership.
@@ -384,16 +398,15 @@ export class NappletMedia {
   close() {
     if (!this.alive) return;
     // Account retirement can leave the iframe running. Ask cooperating owners
-    // to stop before their old account endpoint is revoked.
-    for (const session of this.sessions.values())
+    // to stop, then retire each session with a single media.session.ended event.
+    const active = [...this.sessions.values()];
+    for (const session of active) {
       if (session.owner === 'napplet')
         this.command(session.id, session.actions.includes('stop') ? 'stop' : 'pause');
+      this.retireSession(session, 'policy');
+    }
     this.alive = false;
     this.lifetime.abort();
-    for (const session of this.sessions.values()) {
-      if (focused === session) focused = undefined;
-      session.cleanup();
-    }
     this.sessions.clear();
     this.changed();
   }

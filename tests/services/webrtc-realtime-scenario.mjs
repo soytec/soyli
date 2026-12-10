@@ -29,7 +29,7 @@ export default async ({ players, check, network }) => {
     players.map((p) =>
       p.frame.evaluate(
         async () =>
-          (await window.napplet.cvm.registry.call('soy.rooms.v1', 'soy_session', {}))
+          (await window.napplet.cvm.registry.call({ family: 'soy.rooms.v1' }, 'soy_session', {}))
             .structuredContent.actor,
       ),
     ),

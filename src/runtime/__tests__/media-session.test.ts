@@ -100,6 +100,11 @@ test('canonical media sessions play, pause, stop and clean up without trusting f
     f.host.command(id, 'play');
     expect(f.players[0].src).toBe('https://audio.example/live.mp3');
     f.host.handle({ type: 'media.session.destroy', sessionId: id });
+    expect(f.messages.at(-1)).toEqual({
+      type: 'media.session.ended',
+      sessionId: id,
+      reason: 'destroyed',
+    });
     expect(f.host.getSnapshot()).toEqual([]);
     expect(f.players[0].src).toBe('');
     expect(f.requests).toHaveLength(0);
@@ -168,7 +173,13 @@ test('napplet-owned sessions report state and capabilities without granting sour
       controls: ['play'],
     });
     f.host.handle({ type: 'media.session.destroy', sessionId: id });
+    expect(f.messages.at(-1)).toEqual({
+      type: 'media.session.ended',
+      sessionId: id,
+      reason: 'destroyed',
+    });
     const afterDestroy = f.messages.length;
+    f.host.handle({ type: 'media.session.destroy', sessionId: id });
     f.host.handle({ type: 'media.state', sessionId: id, status: 'playing' });
     f.host.command(id, 'play');
     expect(f.host.getSnapshot()).toEqual([]);
@@ -193,12 +204,20 @@ test('audio focus crosses frame and owner boundaries; closing requests stop befo
     expect(a).toBeString();
     first.host.handle({ type: 'media.state', sessionId: a, status: 'playing' });
     second.host.command(b, 'play');
-    expect(first.messages.at(-1)).toEqual({ type: 'media.command', sessionId: a, action: 'pause' });
+    expect(first.messages.at(-1)).toEqual({
+      type: 'media.command',
+      sessionId: a,
+      action: 'pause',
+      reason: 'focus-lost',
+    });
     first.host.handle({ type: 'media.state', sessionId: a, status: 'paused' });
     first.host.handle({ type: 'media.state', sessionId: a, status: 'playing' });
     expect(second.players[0].paused).toBe(true);
     first.host.close();
-    expect(first.messages.at(-1)).toEqual({ type: 'media.command', sessionId: a, action: 'stop' });
+    expect(first.messages.slice(-2)).toEqual([
+      { type: 'media.command', sessionId: a, action: 'stop' },
+      { type: 'media.session.ended', sessionId: a, reason: 'policy' },
+    ]);
     const count = first.messages.length;
     first.host.handle({ type: 'media.state', sessionId: a, status: 'playing' });
     first.host.close();

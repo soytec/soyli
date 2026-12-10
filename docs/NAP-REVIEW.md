@@ -1,5 +1,27 @@
 # NAP concepts and expansion review
 
+## `@napplet/shim` `0.43.1` wire migration and NAP-COUNT — 2026-12-10 (`0.38.0`)
+
+Packages advance from `@napplet/shim@0.35.0` (`@napplet/core@0.37.0`, `@napplet/nap@0.36.0`)
+to `@napplet/shim@0.43.1` (`@napplet/core@0.46.0`, `@napplet/nap@0.45.1`), advancing the
+runtime profile to `space-playback-11-shim-043`. NIP-5D authority remains PR 2303 head
+`66f6f1b61f792e502f2b7dee2ab7cdb583fe21f9` with all `0.37.0` security hardening intact.
+
+| Upstream item (`0.43.1` / `0.45.1` / `0.46.0`) | Our response |
+| --- | --- |
+| `NappletShimPrelude` self-delete, `webrtc.sendBytes`, `llm.delta` block deltas | Adopted upstream; dropped from local shim patch (`patches/@napplet%2Fshim@0.43.1.patch` retains only transport intrinsic capture, pre-aborted `llm.generate` short-circuit, and `soy.webmcp/1` `toolProfile`) |
+| `NAP-RESOURCE`: `ResourceBytes` base64, `bytesMany(urls)`, host-side `data:`, BUD-10 `blossom:` | `host.ts` encodes wire bytes as canonical padded RFC 4648 base64 (`@scure/base`), accepts `urls: string[]`, decodes `data:` URLs host-side under MIME policy, and parses BUD-10 `blossom:<hash>[.<ext>][?xs=...]` alongside legacy `blossom:sha256:<hash>` |
+| `NAP-CVM`: `CvmRegistrySelector`, `schemaHashes`, `category` | `backend-session.ts` handles `{ family?, schemaHash? }` selectors, CEP-15 `schemaHash` matching, `schemaHashes` on entries, and bare-string `selector` compatibility for already-published Soy napplets |
+| `NAP-MEDIA`: `media.session.ended` & transition `reason` | `media-session.ts` emits `media.session.ended` once per retired session (`destroyed` on destroy, `policy` on teardown) and carries optional `reason` on `media.state` / `media.command` |
+| `NAP-INTENT`: `IntentDelivery` (`{ sender, archetype, action, convention, payload? }`) | Verified no `id` field in `@napplet/core@0.46.0`; existing `intent-session.ts` matches wire contract |
+| `NAP-COUNT`: `count.query` (NIP-45 `COUNT`) | Added `count` to `RUNTIME_DOMAINS` (21 domains) and `PlaybackNostr.count()` over host-allowed relays with bounded timeouts, HLL merging, and exact/approximate handling |
+| `NAP-OUTBOX`/`NAP-RELAY` read limits & live-only subscribe | `PlaybackNostr` accepts `limit` `0..5000`, `timeoutMs` up to `30000`, propagates `options.limit` onto filters without `default(50)` starvation, and debounces multi-relay post-EOSE grace on active incoming events |
+| Capability metadata for shells & UI | Exported `DOMAIN_METADATA` and `describeDomain(id)` from `@soytec/runtime/capabilities` |
+
+Deferred shim/draft domains remain excluded from `RUNTIME_DOMAINS`: `inc`, `dm`, `ble`,
+`serial`, `torrent`, `soulseek`, `notify`, `blossom`, `navigation`, `catalog`, `value`,
+`neighbor`, and retired `mesh`.
+
 ## NIP-5D `66f6f1b` security audit and retirement of FIPS / `soyMouse` — 2026-12-10 (`0.37.0`)
 
 Authority for Transport, Identity, CSP, and Security Considerations advances from

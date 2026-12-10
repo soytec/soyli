@@ -1,6 +1,6 @@
 {
   "name": "@soytec/protocol",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "description": "Browser-safe NIP-5D napplet protocol parsing, signature verification, manifest media, social, and diagnostic primitives.",
   "type": "module",
   "license": "MIT",

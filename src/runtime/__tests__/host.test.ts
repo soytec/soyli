@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import { base64 } from '@scure/base';
 import { attachNappletHost, type NappletRevocation } from '../host.ts';
 import type { NappletMedia } from '../media-session.ts';
 import { fakeNappletFrame, withGlobals } from '../host-test-support.ts';
@@ -244,7 +245,10 @@ test('retiring an account aborts resources and suppresses late replies even when
     await Bun.sleep(0);
     const results = sent.filter((m) => m.type === 'resource.bytes.result');
     expect(results).toHaveLength(1);
-    expect(await (results[0].blob as Blob).text()).toBe('new account data');
+    expect(typeof results[0].blob).toBe('string');
+    expect(new TextDecoder().decode(base64.decode(results[0].blob as string))).toBe(
+      'new account data',
+    );
     for (let i = 0; i < 650; i++) deliver({ type: 'theme.get', id: `quota-${i}` });
     deliver({ type: 'identity.getPublicKey', id: 'key-after-quota' });
     expect(sent.at(-1)).toEqual({
@@ -485,15 +489,131 @@ test('resolveResource serves hash-verified private assets, rejects tampered or o
     const cancelled = napplet.sent.find((m) => m.id === 'cancel');
     expect(good?.type).toBe('resource.bytes.result');
     expect(good?.mime).toBe('image/png');
-    expect(new Uint8Array(await (good!.blob as Blob).arrayBuffer())).toEqual(png);
+    expect(typeof good?.blob).toBe('string');
+    expect(base64.decode(good!.blob as string)).toEqual(png);
     expect(bad?.type).toBe('resource.bytes.error');
     expect(bad?.error).toBe('blocked-by-policy');
     expect(oversized?.type).toBe('resource.bytes.error');
     expect(oversized?.error).toBe('quota-exceeded');
     expect(fallback?.type).toBe('resource.bytes.result');
-    expect(new Uint8Array(await (fallback!.blob as Blob).arrayBuffer())).toEqual(fallbackBytes);
+    expect(typeof fallback?.blob).toBe('string');
+    expect(base64.decode(fallback!.blob as string)).toEqual(fallbackBytes);
     expect(fetched).toEqual(['https://blossom.example/' + fallbackHash]);
     expect(cancelled?.type).toBe('resource.bytes.error');
+  } finally {
+    host.close();
+    restore();
+  }
+});
+
+test('shim 0.43.1 resource wire: base64 ResourceBytes, bytesMany urls, BUD-10 blossom hints, host data: URLs, and count domain', async () => {
+  const napplet = fakeNappletFrame();
+  const payload = new TextEncoder().encode('hello-bud10');
+  const { sha256 } = await import('#src/protocol/artifact.ts');
+  const hash = await sha256(payload);
+  const fetched: string[] = [];
+  const restore = withGlobals({
+    window: napplet.window,
+    localStorage: {},
+    fetch: async (input: unknown) => {
+      const url = String(input);
+      fetched.push(url);
+      if (url === `https://hint.example/${hash}`) return new Response(payload);
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const host = attachNappletHost({
+    ...base,
+    frame: napplet.frame,
+    identity: 'shim-043-resource-test',
+  });
+  napplet.hello();
+  try {
+    napplet.deliver({ type: 'shell.ready' });
+    const init = napplet.sent.find((m) => m.type === 'shell.init');
+    expect((init?.capabilities as { domains: string[] }).domains).toContain('count');
+
+    napplet.deliver({ type: 'resource.info', id: 'info-1' });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'bud10',
+      url: `blossom:${hash}.txt?xs=hint.example`,
+    });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'data-ok',
+      url: 'data:text/plain;base64,SGVsbG8h',
+    });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'data-html',
+      url: 'data:text/html,%3Cscript%3Ealert(1)%3C/script%3E',
+    });
+    napplet.deliver({
+      type: 'resource.bytes',
+      id: 'bad-scheme',
+      url: 'ftp://files.example/a.bin',
+    });
+    napplet.deliver({
+      type: 'resource.bytesMany',
+      id: 'many-1',
+      urls: ['data:text/plain,abc', 'ftp://files.example/nope'],
+    });
+    napplet.deliver({
+      type: 'count.query',
+      id: 'count-bad',
+      filters: [],
+    });
+
+    for (let i = 0; i < 40 && napplet.sent.length < 8; i++) await Bun.sleep(10);
+
+    const info = napplet.sent.find((m) => m.id === 'info-1') as { info: Record<string, unknown> };
+    expect(info.info.maxServers).toBeUndefined();
+    expect(info.info.maxUrls).toBe(16);
+
+    const bud10 = napplet.sent.find((m) => m.id === 'bud10');
+    expect(bud10).toEqual({
+      type: 'resource.bytes.result',
+      id: 'bud10',
+      blob: base64.encode(payload),
+      mime: 'text/plain',
+    });
+    expect(fetched).toEqual([`https://hint.example/${hash}`]);
+
+    const dataOk = napplet.sent.find((m) => m.id === 'data-ok');
+    expect(dataOk).toEqual({
+      type: 'resource.bytes.result',
+      id: 'data-ok',
+      blob: 'SGVsbG8h',
+      mime: 'text/plain',
+    });
+
+    const dataHtml = napplet.sent.find((m) => m.id === 'data-html');
+    expect(dataHtml?.type).toBe('resource.bytes.error');
+    expect(dataHtml?.error).toBe('blocked-by-policy');
+
+    const badScheme = napplet.sent.find((m) => m.id === 'bad-scheme');
+    expect(badScheme?.type).toBe('resource.bytes.error');
+    expect(badScheme?.error).toBe('unsupported-scheme');
+
+    const many = napplet.sent.find((m) => m.id === 'many-1') as {
+      type: string;
+      items: Array<Record<string, unknown>>;
+    };
+    expect(many.type).toBe('resource.bytesMany.result');
+    expect(many.items).toEqual([
+      { ok: true, url: 'data:text/plain,abc', blob: base64.encode(new TextEncoder().encode('abc')), mime: 'text/plain' },
+      { ok: false, url: 'ftp://files.example/nope', error: 'unsupported-scheme' },
+    ]);
+    expect('blob' in many.items[1]).toBe(false);
+
+    const badCount = napplet.sent.find((m) => m.id === 'count-bad');
+    expect(badCount).toMatchObject({
+      type: 'count.query.result',
+      id: 'count-bad',
+      ok: false,
+      error: 'invalid-request',
+    });
   } finally {
     host.close();
     restore();

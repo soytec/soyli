@@ -66,6 +66,30 @@ const rpc = z
     params: z.record(z.string(), z.unknown()).optional(),
   })
   .strict();
+const schemaHashSchema = z.string().regex(/^[a-f0-9]{64}$/);
+const familySchema = z.string().min(1).max(100);
+const selectorSchema = z.union([
+  // Legacy string family compatibility for already-published pre-0.43.1 napplets.
+  familySchema.transform((family) => ({ family }) as { family: string; schemaHash?: string }),
+  z
+    .object({
+      family: familySchema.optional(),
+      schemaHash: schemaHashSchema.optional(),
+    })
+    .strict()
+    .refine(
+      (value) => value.family !== undefined || value.schemaHash !== undefined,
+      'Selector requires family or schemaHash',
+    ),
+]);
+type RegistrySelector = z.infer<typeof selectorSchema>;
+type RegistryEntry = {
+  family: string;
+  schemaHashes: string[];
+  selected: BackendProvider;
+  providers: BackendProvider[];
+  tools: (Tool & { schemaHash: string })[];
+};
 const optionsSchema = z.object({
   // One deadline includes connection, consent, payment and execution.
   timeoutMs: z.number().int().min(1).max(300000).optional(),
@@ -73,7 +97,6 @@ const optionsSchema = z.object({
   payment: z.enum(['deny', 'prompt', 'allow']).optional(),
   cache: z.enum(['default', 'reload', 'no-store']).optional(),
   server: z.unknown().optional(),
-  schemaHash: z.string().max(64).optional(),
 });
 
 export function transportSigner(storage: Pick<Storage, 'getItem' | 'setItem'>, scope: string) {
@@ -95,18 +118,7 @@ export class NappletBackend {
   private approved = new Set<string>();
   private discovery = new Set<ApplesauceRelayPool>();
   private alive = true;
-  private entries = new Map<
-    string,
-    {
-      until: number;
-      entry: {
-        family: string;
-        selected: BackendProvider;
-        providers: BackendProvider[];
-        tools: Tool[];
-      };
-    }
-  >();
+  private entries = new Map<string, { until: number; entry: RegistryEntry }>();
   constructor(
     readonly signer: PrivateKeySigner,
     private relays: string[],
@@ -257,8 +269,7 @@ export class NappletBackend {
     return connection;
   }
   private async entry(family: string, opts: ReturnType<typeof optionsSchema.parse>) {
-    if (!families[family] || opts.schemaHash)
-      throw new Error('Registry family or schema unavailable');
+    if (!families[family]) throw new Error('Registry family or schema unavailable');
     const ref = this.ref(opts.server ?? this.provider);
     const key = JSON.stringify([family, ref]);
     const cached = this.entries.get(key);
@@ -295,9 +306,34 @@ export class NappletBackend {
     if (tools.length !== families[family].length)
       throw new Error('Provider does not implement this family');
     // Configured provider selection, never automatic state migration or semantic equivalence by name.
-    const entry = { family, selected: ref, providers: [ref], tools };
+    const schemaHashes = [...new Set(tools.map((t) => t.schemaHash))];
+    const entry: RegistryEntry = { family, schemaHashes, selected: ref, providers: [ref], tools };
     if (opts.cache !== 'no-store') this.entries.set(key, { until: Date.now() + 30000, entry });
     return entry;
+  }
+  private async selectEntry(
+    selector: RegistrySelector,
+    opts: ReturnType<typeof optionsSchema.parse>,
+  ): Promise<RegistryEntry> {
+    if (selector.schemaHash) {
+      const candidates =
+        selector.family && families[selector.family]
+          ? [selector.family, ...Object.keys(families).filter((f) => f !== selector.family)]
+          : Object.keys(families);
+      for (const family of candidates) {
+        try {
+          const entry = await this.entry(family, opts);
+          if (entry.schemaHashes.includes(selector.schemaHash)) return entry;
+        } catch (error) {
+          if (
+            !(error instanceof Error && error.message === 'Provider does not implement this family')
+          )
+            throw error;
+        }
+      }
+      throw new Error('Registry family or schema unavailable');
+    }
+    return this.entry(selector.family!, opts);
   }
   async handle(message: Record<string, unknown>): Promise<Record<string, unknown>> {
     const opts = optionsSchema.parse(message.options ?? {});
@@ -403,19 +439,20 @@ export class NappletBackend {
     if (message.type === 'cvm.registry.list') {
       const query = z
         .object({
-          family: z.string().optional(),
-          search: z.string().optional(),
-          schemaHash: z.string().optional(),
+          family: z.string().max(100).optional(),
+          search: z.string().max(100).optional(),
+          schemaHash: schemaHashSchema.optional(),
+          category: z.string().max(100).optional(),
           limit: z.number().int().min(1).max(50).optional(),
         })
         .parse(message.query ?? {});
-      if (!this.provider || query.schemaHash) return { entries: [] };
-      const names = Object.keys(families)
-        .filter(
-          (f) =>
-            (!query.family || query.family === f) && (!query.search || f.includes(query.search)),
-        )
-        .slice(0, query.limit ?? 10);
+      if (!this.provider) return { entries: [] };
+      const names = Object.keys(families).filter(
+        (f) =>
+          (!query.family || query.family === f) &&
+          (!query.search || f.toLowerCase().includes(query.search.toLowerCase())) &&
+          (!query.category || f.toLowerCase().includes(query.category.toLowerCase())),
+      );
       const resolved = await Promise.allSettled(names.map((f) => this.entry(f, {})));
       for (const result of resolved)
         if (
@@ -426,32 +463,34 @@ export class NappletBackend {
           )
         )
           throw result.reason;
-      return {
-        entries: resolved.flatMap((result) =>
-          result.status === 'fulfilled' ? [result.value] : [],
-        ),
-      };
+      const entries = resolved
+        .flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+        .filter((entry) => !query.schemaHash || entry.schemaHashes.includes(query.schemaHash))
+        .slice(0, query.limit ?? 10);
+      return { entries };
     }
-    const family = z.string().max(100).parse(message.family);
+    const selector = selectorSchema.parse(message.selector);
     if (message.type === 'cvm.registry.has') {
       try {
-        await this.entry(family, opts);
+        await this.selectEntry(selector, opts);
         return { has: true };
       } catch {
         return { has: false };
       }
     }
-    const entry = await this.entry(family, opts);
+    const entry = await this.selectEntry(selector, opts);
     if (message.type === 'cvm.registry.describe') return { entry };
     if (message.type === 'cvm.registry.call') {
-      if (!entry.tools.some((t) => t.name === message.tool))
+      const toolName = z.string().min(1).max(100).parse(message.tool);
+      const matched = entry.tools.find((t) => t.name === toolName);
+      if (!matched || (selector.schemaHash && matched.schemaHash !== selector.schemaHash))
         throw new Error('Tool not in selected family');
       const connection = await this.connection(entry.selected);
       return {
         result: await this.request(
           connection,
           'tools/call',
-          { name: message.tool, arguments: message.args ?? {} },
+          { name: toolName, arguments: message.args ?? {} },
           opts,
           deadline,
         ),
