@@ -166,15 +166,45 @@ test('soyLI local preview reaches dynamic tools over encrypted CVM with host-sco
       [],
       options,
     );
-    expect(await host.handle({ type: 'cvm.registry.has', family: 'soy.backends.v1' })).toEqual({
+    expect(
+      await host.handle({ type: 'cvm.registry.has', selector: { family: 'soy.backends.v1' } }),
+    ).toEqual({
       has: true,
     });
-    const listed = await host.handle({ type: 'cvm.registry.list' });
+    // Backwards-compat bare string selector for already-published pre-0.43.1 napplets.
+    expect(await host.handle({ type: 'cvm.registry.has', selector: 'soy.backends.v1' })).toEqual({
+      has: true,
+    });
+    const registryDescribed = (await host.handle({
+      type: 'cvm.registry.describe',
+      selector: { family: 'soy.backends.v1' },
+    })) as { entry: { family: string; schemaHashes: string[]; tools: { name: string; schemaHash: string }[] } };
+    expect(registryDescribed.entry.family).toBe('soy.backends.v1');
+    expect(registryDescribed.entry.schemaHashes.length).toBeGreaterThan(0);
+    const invokeTool = registryDescribed.entry.tools.find((t) => t.name === 'soy_backend_invoke')!;
+    expect(
+      await host.handle({
+        type: 'cvm.registry.has',
+        selector: { schemaHash: invokeTool.schemaHash },
+      }),
+    ).toEqual({ has: true });
+    await expect(
+      host.handle({
+        type: 'cvm.registry.call',
+        selector: { schemaHash: invokeTool.schemaHash },
+        tool: 'soy_session',
+        args: {},
+      }),
+    ).rejects.toThrow('Tool not in selected family');
+    const listed = await host.handle({
+      type: 'cvm.registry.list',
+      query: { schemaHash: invokeTool.schemaHash },
+    });
     expect((listed.entries as any[]).some((x) => x.family === 'soy.backends.v1')).toBe(true);
     const hostCall = async (tool: string, args: Record<string, unknown>) => {
       const response = await host!.handle({
         type: 'cvm.registry.call',
-        family: 'soy.backends.v1',
+        selector: { family: 'soy.backends.v1' },
         tool: `soy_backend_${tool}`,
         args,
       });

@@ -27,7 +27,7 @@
     "@contextvm/sdk": "0.14.3",
     "@jitl/quickjs-singlefile-cjs-release-sync": "0.31.0",
     "@modelcontextprotocol/sdk": "1.30.0",
-    "@napplet/shim": "0.35.0",
+    "@napplet/shim": "0.43.1",
     "@noble/curves": "2.0.1",
     "@noble/hashes": "2.0.1",
     "@radix-ui/react-dialog": "1.1.23",
@@ -62,6 +62,6 @@
     "typescript": "7.0.2"
   },
   "patchedDependencies": {
-    "@napplet/shim@0.35.0": "patches/@napplet%2Fshim@0.35.0.patch"
+    "@napplet/shim@0.43.1": "patches/@napplet%2Fshim@0.43.1.patch"
   }
 }

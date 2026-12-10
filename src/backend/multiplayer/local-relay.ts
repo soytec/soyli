@@ -72,6 +72,12 @@ export function startLocalBackendRelay() {
             for (const event of events.values())
               if (matchFilters(parsed, event)) ws.send(JSON.stringify(['EVENT', id, event]));
             ws.send(JSON.stringify(['EOSE', id]));
+          } else if (message[0] === 'COUNT') {
+            const id = z.string().max(128).parse(message[1]),
+              parsed = filters.parse(message.slice(2)) as Filter[];
+            let total = 0;
+            for (const event of events.values()) if (matchFilters(parsed, event)) total++;
+            ws.send(JSON.stringify(['COUNT', id, { count: total, approximate: false }]));
           } else if (message[0] === 'CLOSE') ws.data.subscriptions.delete(message[1]);
           else if (message[0] === 'EVENT') {
             const event = message[1] as NostrEvent;

@@ -115,11 +115,13 @@ async function call(tool, args = {}, boardFamily = 'soy.boards.v1') {
   const result = backend.provider
     ? await cvm.callTool(backend.provider, tool, args)
     : await cvm.registry.call(
-        tool.startsWith('soy_board_')
-          ? boardFamily
-          : tool.startsWith('soy_match_')
-            ? 'soy.matchmaking.v1'
-            : 'soy.rooms.v1',
+        {
+          family: tool.startsWith('soy_board_')
+            ? boardFamily
+            : tool.startsWith('soy_match_')
+              ? 'soy.matchmaking.v1'
+              : 'soy.rooms.v1',
+        },
         tool,
         args,
       );
@@ -144,7 +146,7 @@ Closing the tab/session can start a new player identity. Clearing storage loses
 that guest's personal-best association, while the shared board remains intact.
 
 `cvm.request`, `callTool`, discovery, provider close and the configured registry
-are available. `registry.describe(family)` returns tool schemas and per-tool
+are available. `registry.describe({ family })` returns tool schemas and per-tool
 CEP-15 hashes. Registry families are Soy contracts, not new NAP browser methods.
 Another provider needs user permission. No automatic provider failover migrates
 state; switching infrastructure is an explicit creator/operator decision.
@@ -180,7 +182,7 @@ boards. Public provider data is not copied into a remix or local preview.
 
 The `soy.boards.v2` family adds structured public data to a personal best. No
 custom backend, website REST API or new NAP capability is needed. Ordinary v1
-boards remain supported. Check `cvm.registry.has('soy.boards.v2')` before offering
+boards remain supported. Check `cvm.registry.has({ family: 'soy.boards.v2' })` before offering
 this feature; show an actionable unavailable message if the host/provider is older.
 `soyli backend sync` also checks provider support before requesting registration
 signatures. Update soyLI, run `soyli skills update`, and restart dev for local support;

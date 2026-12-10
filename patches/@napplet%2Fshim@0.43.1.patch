@@ -1,0 +1,57 @@
+diff --git a/dist/prelude.global.js b/dist/prelude.global.js
+--- a/dist/prelude.global.js
++++ b/dist/prelude.global.js
+@@ -345,8 +345,13 @@
+       }
+     }
+   }
++  // Capture transport intrinsics before untrusted napplet scripts can replace them.
++  var postPortMessage = Function.prototype.call.bind(MessagePort.prototype.postMessage);
++  var readMessageData = Function.prototype.call.bind(
++    Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data").get
++  );
+   function sendPortEnvelope(port, message) {
+-    deliverEnvelope((value) => port.postMessage(value), message);
++    deliverEnvelope((value) => postPortMessage(port, value), message);
+   }
+ 
+   // ../nap/dist/chunk-GNKSDV4F.js
+@@ -354,7 +359,7 @@
+   var connection = null;
+   var listeners = /* @__PURE__ */ new Set();
+   function dispatch2(event) {
+-    const message = event.data;
++    const message = readMessageData(event);
+     if (typeof message !== "object" || message === null || typeof message.type !== "string") return;
+     for (const listener of listeners) listener(message);
+   }
+@@ -489,6 +494,7 @@
+     return sendRequest("llm.describe", { handle }, REQUEST_TIMEOUT_MS);
+   }
+   function generate(request7, options = {}) {
++    if (options.signal?.aborted) return Promise.reject(new LlmError({ code: "cancelled", message: "Inference cancelled." }));
+     const id = crypto.randomUUID();
+     const promise = sendRequest("llm.generate", { request: request7 }, GENERATE_TIMEOUT_MS, id);
+     const entry = pending.get(id);
+@@ -6346,7 +6352,20 @@
+     return options.domains.filter((domain) => KNOWN_DOMAINS.has(domain));
+   }
+   function installNappletRuntimePrelude(options) {
+-    return installNappletGlobal({ domains: normalizePreludeDomains(options) });
++    const napplet = installNappletGlobal({ domains: normalizePreludeDomains(options) });
++    // Experimental tool registration stays on the same private NIP-5D port.
++    if (typeof options.toolProfile === "function" && !napplet.webmcp) {
++      const binding = options.toolProfile(
++        (message) => {
++          if (["webmcp.register", "webmcp.unregister", "webmcp.reset", "webmcp.complete", "webmcp.progress"].includes(message?.type) && message.profile === "soy.webmcp/1") postToShell(message);
++        },
++        (callback) => onShellMessage((message) => {
++          if (["webmcp.register.result", "webmcp.unregister.result", "webmcp.reset.result", "webmcp.invoke", "webmcp.cancel", "webmcp.changed"].includes(message.type) && message.profile === "soy.webmcp/1") callback(message);
++        })
++      );
++      Object.defineProperty(napplet, "webmcp", { value: binding, enumerable: true });
++    }
++    return napplet;
+   }
+ 
+   // src/prelude-global.ts

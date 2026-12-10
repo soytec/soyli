@@ -1,5 +1,5 @@
 import { bech32 } from '@scure/base';
-import { RelayPool } from 'applesauce-relay';
+import { RelayPool, type RelayCountOutcomes } from 'applesauce-relay';
 import { matchFilters, nip19, type Filter } from 'nostr-tools';
 import { defer, NEVER, Subscription, take, takeUntil, timer, type Observable } from 'rxjs';
 import { z } from 'zod';
@@ -11,7 +11,8 @@ import { diagnose, DiagnosticError, formatDiagnostic } from '#src/diagnostics.ts
 import { APP_DATA_KIND, APP_DATA_PROFILE } from '#src/creator/helpers/app-data-contract.ts';
 
 const hex = z.string().regex(/^[a-f0-9]{64}$/);
-const hexes = z.array(hex).max(64);
+const hexes = z.array(hex).max(256);
+const MAX_PLAYBACK_LIMIT = 5000;
 const filterSchema = z
   .object({
     ids: hexes.optional(),
@@ -19,11 +20,11 @@ const filterSchema = z
     kinds: z.array(z.number().int().min(0).max(65535)).max(32).optional(),
     since: z.number().int().nonnegative().optional(),
     until: z.number().int().nonnegative().optional(),
-    limit: z.number().int().min(1).max(200).default(50),
+    limit: z.number().int().min(0).max(MAX_PLAYBACK_LIMIT).optional(),
     search: z.string().max(256).optional(),
   })
   .catchall(z.array(z.string().max(256)).max(64));
-export function playbackFilters(input: unknown): Filter[] {
+export function playbackFilters(input: unknown, defaultLimit: number | null = 50): Filter[] {
   const filters = z
     .array(filterSchema)
     .min(1)
@@ -36,7 +37,32 @@ export function playbackFilters(input: unknown): Filter[] {
         !/^#[A-Za-z]$/.test(key)
       )
         throw new Error('Invalid filter');
-  return filters;
+  if (defaultLimit === null) return filters;
+  return filters.map((filter) =>
+    filter.limit === undefined ? { ...filter, limit: defaultLimit } : filter,
+  );
+}
+const HLL_HEX = /^[a-f0-9]{512}$/;
+function mergeHll(values: string[]): { hll: string; estimate: number } {
+  const registers = new Uint8Array(256);
+  for (const hexValue of values) {
+    for (let i = 0; i < 256; i++) {
+      const reg = Number.parseInt(hexValue.slice(i * 2, i * 2 + 2), 16);
+      if (reg > registers[i]) registers[i] = reg;
+    }
+  }
+  const m = 256;
+  const alpha = 0.7213 / (1 + 1.079 / m);
+  let sum = 0;
+  let zeros = 0;
+  for (let i = 0; i < m; i++) {
+    sum += 2 ** -registers[i];
+    if (registers[i] === 0) zeros++;
+  }
+  let estimate = alpha * m * m / sum;
+  if (estimate <= 2.5 * m && zeros > 0) estimate = m * Math.log(m / zeros);
+  const hll = Array.from(registers, (b) => b.toString(16).padStart(2, '0')).join('');
+  return { hll, estimate: Math.max(0, Math.round(estimate)) };
 }
 type Result = { event: SignedEvent; sidecar?: { relayHints: string[] } };
 type Send = (message: Record<string, unknown>) => void;
@@ -67,11 +93,18 @@ export interface PlaybackReadPool {
     filters: Filter[],
     options: { live: boolean; timeoutMs: number },
   ): Observable<ReadMessage>;
+  count?(
+    relays: string[],
+    filters: Filter[],
+    options: { timeoutMs: number },
+  ): Observable<RelayCountOutcomes>;
   close(): void;
 }
 export function directReadPool(pool = new RelayPool()): PlaybackReadPool {
   return {
     req: (relays, filters) => pool.req(relays, filters),
+    count: (relays, filters, options) =>
+      pool.count(relays, filters, undefined, { timeout: options.timeoutMs }),
     close: () => pool.close(),
   };
 }
@@ -130,6 +163,7 @@ export class PlaybackNostr {
     terminal?: (reason: string) => void,
     backfillLimit = 200,
     backfilled = { count: 0 },
+    maxEvents = 200,
   ) {
     const canonicalRelays = [...new Set(relays.map(canonicalRelayUrl))];
     const group = new Subscription(),
@@ -140,6 +174,8 @@ export class PlaybackNostr {
       !live && filters.length === 1 && typeof filters[0].limit === 'number'
         ? filters[0].limit
         : undefined;
+    const boundedEvents = Math.min(MAX_PLAYBACK_LIMIT, Math.max(1, maxEvents));
+    const maxMessages = Math.max(2000, boundedEvents * Math.max(4, canonicalRelays.length + 1));
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     const clearSettle = () => {
       if (settleTimer !== undefined) {
@@ -170,6 +206,7 @@ export class PlaybackNostr {
     let messages = 0;
     let complete = false,
       failed = false,
+      truncated = false,
       backfill = true,
       failureReason =
         'Relay subscriptions closed before completing. Retry or select another relay.';
@@ -187,25 +224,28 @@ export class PlaybackNostr {
       }
     };
     // For multi-relay one-shot reads, once a healthy relay completes EOSE and verified
-    // events have arrived, give slower peers a bounded grace window instead of waiting
-    // out the entire request deadline on one stalled public relay.
-    let settleWindow = Infinity;
+    // events have arrived, give slower peers a bounded idle grace window instead of
+    // waiting out the entire request deadline on a stalled relay, while debouncing on
+    // active incoming events so a fast empty relay never cuts off a streaming peer.
+    let satisfiedArmed = false;
     const armGrace = () => {
       if (live || complete || canonicalRelays.length <= 1 || healthyEose.size === 0 || seen.size === 0)
         return;
-      const desired = singleLimit !== undefined && seen.size >= singleLimit ? 150 : 400;
-      if (desired >= settleWindow) return;
+      const satisfied =
+        (singleLimit !== undefined && seen.size >= singleLimit) || seen.size >= boundedEvents;
+      if (satisfied && satisfiedArmed) return;
+      const desired = satisfied ? 150 : 400;
+      if (satisfied) satisfiedArmed = true;
       clearSettle();
       const remaining = Math.max(1, timeout - (Date.now() - started));
       const delay = Math.min(desired, remaining);
-      settleWindow = desired;
       settleTimer = setTimeout(() => {
         finish(true);
         group.unsubscribe();
       }, delay);
     };
     const stream = defer(() => this.pool.req(canonicalRelays, filters, { live, timeoutMs: timeout }))
-      .pipe(take(live ? Infinity : 2000), takeUntil(live ? NEVER : timer(timeout)))
+      .pipe(take(live ? Infinity : maxMessages), takeUntil(live ? NEVER : timer(timeout)))
       .subscribe({
         next: (message) => {
           const from = canonicalRelayUrl(message.from);
@@ -229,7 +269,7 @@ export class PlaybackNostr {
             eose.add(from);
             if (eose.size >= canonicalRelays.length) {
               backfill = false;
-              finish(failed, failed ? failureReason : undefined);
+              finish(failed || truncated, failed ? failureReason : undefined);
               if (!live || closedRelays.size >= canonicalRelays.length) {
                 group.unsubscribe();
                 if (live) terminal?.(failureReason);
@@ -248,6 +288,16 @@ export class PlaybackNostr {
                 callback({ event, sidecar: { relayHints: [from] } });
               return;
             }
+            if (!live && seen.size >= boundedEvents) {
+              truncated = true;
+              if (canonicalRelays.length <= 1) {
+                finish(true);
+                group.unsubscribe();
+              } else {
+                armGrace();
+              }
+              return;
+            }
             seen.add(event.id);
             if (live && seen.size > 2048) seen.delete(seen.values().next().value!);
             if (live && backfill && !eose.has(from) && backfilled.count++ >= backfillLimit) return;
@@ -255,16 +305,7 @@ export class PlaybackNostr {
               event,
               ...(this.policy.discloseRelayHints ? { sidecar: { relayHints: [from] } } : {}),
             });
-            if (!live && seen.size >= 200) {
-              finish(
-                true,
-                readFailure(
-                  'Verified event quota of 200 reached before relay EOSE.',
-                  canonicalRelays,
-                ),
-              );
-              group.unsubscribe();
-            } else if (!live) {
+            if (!live) {
               armGrace();
             }
           } catch {}
@@ -273,22 +314,24 @@ export class PlaybackNostr {
           const error = readFailure('Relay subscription transport failed.', relays, cause);
           finish(true, error);
           group.unsubscribe();
-          if (live) terminal?.(error);
+          if (live) terminal?.(error ?? 'Relay transport ended before completing.');
         },
         complete: () => {
           const error = failed
             ? failureReason
-            : readFailure(
-                messages >= 2000
-                  ? 'Relay message quota of 2000 reached before EOSE.'
-                  : Date.now() - started >= timeout - 5
-                    ? 'Relay read timed out before EOSE.'
-                    : 'Relay transport ended before all selected relays reached EOSE.',
-                relays,
-              );
+            : seen.size > 0 && messages >= maxMessages
+              ? undefined
+              : readFailure(
+                  messages >= maxMessages
+                    ? `Relay message quota of ${maxMessages} reached before EOSE.`
+                    : Date.now() - started >= timeout - 5
+                      ? 'Relay read timed out before EOSE.'
+                      : 'Relay transport ended before all selected relays reached EOSE.',
+                  relays,
+                );
           finish(true, error);
           group.unsubscribe();
-          if (live) terminal?.(error);
+          if (live) terminal?.(error ?? 'Relay transport ended before completing.');
         },
       });
     group.add(stream);
@@ -303,6 +346,7 @@ export class PlaybackNostr {
     relays = this.relays,
     timeout = 5000,
     signal?: AbortSignal,
+    maxEvents = 200,
   ): Promise<{ events: Result[]; incomplete: boolean; error?: string }> {
     return new Promise((resolve) => {
       const events: Result[] = [];
@@ -325,6 +369,11 @@ export class PlaybackNostr {
         (incomplete, error) => resolve({ events, incomplete, ...(error ? { error } : {}) }),
         false,
         timeout,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        maxEvents,
       );
       if (signal?.aborted) sub.unsubscribe();
       else if (signal) {
@@ -343,6 +392,168 @@ export class PlaybackNostr {
           ),
         }),
       );
+    });
+  }
+  /** NAP-COUNT (`count.query`): bounded NIP-45 COUNT across host-allowed relays. */
+  async count(message: Record<string, unknown>): Promise<Record<string, unknown>> {
+    let filters: Filter[];
+    let options: { approximate?: boolean; hll?: boolean };
+    try {
+      filters = playbackFilters(message.filters, null);
+      options = z
+        .object({
+          approximate: z.boolean().optional(),
+          hll: z.boolean().optional(),
+        })
+        .strict()
+        .parse(message.options ?? {});
+    } catch {
+      return { ok: false, error: 'invalid-request', reason: 'Invalid count filter or options.' };
+    }
+    if (this.scope.closed) {
+      return { ok: false, error: 'cancelled', reason: 'Player closed or account changed.' };
+    }
+    if (!this.pool.count) {
+      return { ok: false, error: 'unsupported', reason: 'COUNT is not supported by this host.' };
+    }
+    const relays = this.relays
+      .map((r) => {
+        try {
+          return canonicalRelayUrl(readRelayUrl(r, this.relays, true));
+        } catch {
+          return null;
+        }
+      })
+      .filter((r): r is string => !!r)
+      .slice(0, 8);
+    if (!relays.length) {
+      return {
+        ok: false,
+        error: 'unsupported',
+        reason: 'No policy-allowed relay destinations are available.',
+      };
+    }
+    const timeoutMs = 5000;
+    return await new Promise<Record<string, unknown>>((resolve) => {
+      const group = new Subscription();
+      let settled = false;
+      let latest: RelayCountOutcomes = {};
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      const clearGrace = () => {
+        if (graceTimer !== undefined) {
+          clearTimeout(graceTimer);
+          graceTimer = undefined;
+        }
+      };
+      group.add(clearGrace);
+      const finalize = (timedOut = false, cancelled = false) => {
+        if (settled) return;
+        settled = true;
+        clearGrace();
+        group.unsubscribe();
+        if (cancelled) {
+          resolve({ ok: false, error: 'cancelled', reason: 'Player closed or account changed.' });
+          return;
+        }
+        const okResults: { url: string; count: number; approximate?: boolean; hll?: string }[] = [];
+        const errors: string[] = [];
+        for (const [url, outcome] of Object.entries(latest)) {
+          const canonical = canonicalRelayUrl(url);
+          if (!relays.includes(canonical)) continue;
+          if (outcome.ok) {
+            const c = outcome.value?.count;
+            if (typeof c === 'number' && Number.isSafeInteger(c) && c >= 0) {
+              okResults.push({
+                url: canonical,
+                count: c,
+                ...(typeof outcome.value.approximate === 'boolean'
+                  ? { approximate: outcome.value.approximate }
+                  : {}),
+                ...(typeof outcome.value.hll === 'string' && HLL_HEX.test(outcome.value.hll)
+                  ? { hll: outcome.value.hll }
+                  : {}),
+              });
+            }
+          } else if (outcome.error instanceof Error) {
+            errors.push(outcome.error.message);
+          }
+        }
+        if (!okResults.length) {
+          const allTimeout = timedOut && errors.length === 0;
+          resolve({
+            ok: false,
+            error: allTimeout ? 'timeout' : 'unsupported',
+            reason: allTimeout
+              ? 'Relay count request timed out.'
+              : errors[0] || 'Configured relays did not return a NIP-45 COUNT result.',
+          });
+          return;
+        }
+        if (options.approximate === false) {
+          const exact = okResults.filter((item) => item.approximate !== true);
+          if (exact.length === 1 || (exact.length > 1 && exact.every((item) => item.count === exact[0].count))) {
+            resolve({
+              ok: true,
+              count: exact[0].count,
+              approximate: false,
+              ...(options.hll && exact.length === 1 && exact[0].hll ? { hll: exact[0].hll } : {}),
+              relays: exact.map((item) => item.url),
+            });
+            return;
+          }
+          resolve({
+            ok: false,
+            error: 'approximate-unavailable',
+            reason: 'An exact count could not be verified across the configured relays.',
+          });
+          return;
+        }
+        if (okResults.length === 1) {
+          const only = okResults[0];
+          resolve({
+            ok: true,
+            count: only.count,
+            ...(only.approximate !== undefined ? { approximate: only.approximate } : {}),
+            ...(options.hll && only.hll ? { hll: only.hll } : {}),
+            relays: [only.url],
+          });
+          return;
+        }
+        const respondingRelays = okResults.map((item) => item.url);
+        if (okResults.every((item) => item.hll !== undefined)) {
+          const merged = mergeHll(okResults.map((item) => item.hll!));
+          resolve({
+            ok: true,
+            count: merged.estimate,
+            approximate: true,
+            ...(options.hll ? { hll: merged.hll } : {}),
+            relays: respondingRelays,
+          });
+          return;
+        }
+        resolve({
+          ok: true,
+          count: Math.max(...okResults.map((item) => item.count)),
+          approximate: true,
+          relays: respondingRelays,
+        });
+      };
+      const stream = defer(() => this.pool.count!(relays, filters, { timeoutMs }))
+        .pipe(takeUntil(timer(timeoutMs)))
+        .subscribe({
+          next: (outcomes) => {
+            latest = outcomes;
+            const okCount = Object.values(outcomes).filter((o) => o.ok).length;
+            if (relays.length > 1 && okCount > 0 && graceTimer === undefined) {
+              graceTimer = setTimeout(() => finalize(false), 400);
+            }
+          },
+          error: () => finalize(false),
+          complete: () => finalize(Object.keys(latest).length < relays.length),
+        });
+      group.add(stream);
+      group.add(() => finalize(false, this.scope.closed));
+      this.scope.add(group);
     });
   }
   async plan(authors: string[], direction = 'read', timeout = 2000) {
@@ -429,20 +640,21 @@ export class PlaybackNostr {
         ),
       };
     }
-    const filters =
-      type === 'outbox.getEvent'
-        ? [{ ids: [hex.parse(message.eventId)], limit: 1 }]
-        : playbackFilters(message.filters);
     const options = z
       .object({
         authors: hexes.optional(),
         author: hex.optional(),
         relays: z.array(z.string().max(256)).max(8).optional(),
-        timeoutMs: z.number().int().min(100).max(10000).optional(),
-        limit: z.number().int().min(1).max(200).optional(),
+        timeoutMs: z.number().int().min(100).max(30000).optional(),
+        limit: z.number().int().min(0).max(MAX_PLAYBACK_LIMIT).optional(),
       })
       .strict()
       .parse(message.options ?? {});
+    const defaultFilterLimit = options.limit !== undefined ? options.limit : 50;
+    const filters =
+      type === 'outbox.getEvent'
+        ? [{ ids: [hex.parse(message.eventId)], limit: 1 }]
+        : playbackFilters(message.filters, defaultFilterLimit);
     // The SDK starts its timer before posting to the host. Its timeout covers
     // discovery, reads AND delivery of our result, not just network activity.
     // Keep a response margin so a slow relay cannot discard already verified
@@ -522,7 +734,7 @@ export class PlaybackNostr {
           },
           options.limit ??
             Math.min(
-              200,
+              MAX_PLAYBACK_LIMIT,
               filters.reduce((sum, filter) => sum + (filter.limit ?? 50), 0),
             ),
           backfilled,
@@ -580,6 +792,15 @@ export class PlaybackNostr {
       return {};
     }
     if (type === 'outbox.getEvent' || type.endsWith('.query')) {
+      const maximum =
+        options.limit ??
+        Math.min(
+          MAX_PLAYBACK_LIMIT,
+          filters.reduce((sum, filter) => sum + (filter.limit ?? 50), 0),
+        );
+      if (type.endsWith('.query') && maximum === 0) {
+        return { events: [], ...(domain === 'outbox' ? { incomplete: false } : {}) };
+      }
       const collected =
         type === 'outbox.getEvent'
           ? await this.events
@@ -599,13 +820,13 @@ export class PlaybackNostr {
                 incomplete: loaded.incomplete,
                 ...(loaded.error ? { error: loaded.error } : {}),
               }))
-          : await this.collect(filters, relays, Math.max(1, deadline - Date.now()));
-      const maximum =
-        options.limit ??
-        Math.min(
-          200,
-          filters.reduce((sum, filter) => sum + (filter.limit ?? 50), 0),
-        );
+          : await this.collect(
+              filters,
+              relays,
+              Math.max(1, deadline - Date.now()),
+              cancellation.signal,
+              Math.max(200, maximum),
+            );
       const events = (
         collected.events.length > maximum
           ? collected.events.sort(

@@ -1,6 +1,6 @@
 {
   "name": "@soytec/runtime",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "description": "Browser-safe NIP-5D napplet playback host, prelude, capability sessions, shell UI components, and shared browser Nostr/CVM helpers.",
   "type": "module",
   "license": "MIT",
@@ -318,11 +318,11 @@
   "dependencies": {
     "@contextvm/sdk": "0.14.3",
     "@modelcontextprotocol/sdk": "1.30.0",
-    "@napplet/shim": "0.35.0",
+    "@napplet/shim": "0.43.1",
     "@noble/hashes": "2.0.1",
     "@radix-ui/react-dialog": "1.1.23",
     "@scure/base": "2.4.0",
-    "@soytec/protocol": "0.37.0",
+    "@soytec/protocol": "0.38.0",
     "ajv": "8.20.0",
     "applesauce-core": "7.0.3",
     "applesauce-loaders": "7.0.2",
