@@ -39,12 +39,17 @@ test('the bootstrap removes WebRTC first and leaves all messaging, including SHE
   expect(prelude.indexOf('/*shim*/')).toBeGreaterThan(WEBRTC_REMOVAL.length - 1);
   // Installation now includes an explicit experimental adapter function. Execute
   // the generated bootstrap instead of assuming its argument is one-line JSON.
-  let installed: { domains: string[]; resourceProfile: unknown } | undefined;
+  let installed: { domains: string[]; toolProfile: unknown; resourceProfile?: unknown; mouseCapture?: unknown } | undefined;
   const realm = { NappletShimPrelude: { install: (options: typeof installed) => { installed = options; } } };
   new Function('globalThis', 'window', prelude)(realm, { napplet: { config: {} } });
   expect(installed!.domains).toContain('shell');
   expect(installed!.domains).not.toContain('fips');
-  expect(installed!.resourceProfile).toBeFunction();
+  expect(installed!.toolProfile).toBeFunction();
+  expect(installed!.resourceProfile).toBeUndefined();
+  expect(installed!.mouseCapture).toBeUndefined();
+  expect(prelude).toContain('installNappletRealmLock');
+  expect(prelude).not.toContain('soyFips');
+  expect(prelude).not.toContain('soyMouse');
   expect(prelude).not.toContain('postMessage');
   expect(prelude).not.toContain("addEventListener('message'");
 });

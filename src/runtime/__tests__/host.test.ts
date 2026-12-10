@@ -499,3 +499,126 @@ test('resolveResource serves hash-verified private assets, rejects tampered or o
     restore();
   }
 });
+
+test('nested browsing contexts (contentWindow.length > 0) revoke on hello, load, and port messages', () => {
+  // 1. Nested context already present at napplet.hello
+  {
+    const napplet = fakeNappletFrame();
+    const restore = withGlobals({ window: napplet.window, localStorage: {} });
+    const revoked: NappletRevocation[] = [];
+    const host = attachNappletHost({
+      ...base,
+      frame: napplet.frame,
+      identity: 'nested-hello',
+      revoked: (reason) => revoked.push(reason),
+    });
+    try {
+      napplet.contentWindow.length = 1;
+      napplet.hello();
+      expect(revoked).toEqual(['nested-context']);
+      expect(napplet.port.closed).toBe(true);
+    } finally {
+      host.close();
+      restore();
+    }
+  }
+
+  // 2. Nested context present on first load
+  {
+    const napplet = fakeNappletFrame();
+    const restore = withGlobals({ window: napplet.window, localStorage: {} });
+    const revoked: NappletRevocation[] = [];
+    const host = attachNappletHost({
+      ...base,
+      frame: napplet.frame,
+      identity: 'nested-load',
+      revoked: (reason) => revoked.push(reason),
+    });
+    try {
+      napplet.hello();
+      napplet.contentWindow.length = 1;
+      napplet.load();
+      expect(revoked).toEqual(['nested-context']);
+      expect(napplet.port.closed).toBe(true);
+    } finally {
+      host.close();
+      restore();
+    }
+  }
+
+  // 3. Nested context created dynamically before a port message
+  {
+    const napplet = fakeNappletFrame();
+    const restore = withGlobals({ window: napplet.window, localStorage: {} });
+    const revoked: NappletRevocation[] = [];
+    const host = attachNappletHost({
+      ...base,
+      frame: napplet.frame,
+      identity: 'nested-port',
+      revoked: (reason) => revoked.push(reason),
+    });
+    try {
+      napplet.hello();
+      napplet.deliver({ type: 'identity.getPublicKey', id: 'ok' });
+      expect(napplet.sent).toHaveLength(1);
+      napplet.contentWindow.length = 1;
+      napplet.deliver({ type: 'identity.getPublicKey', id: 'blocked' });
+      expect(revoked).toEqual(['nested-context']);
+      expect(napplet.port.closed).toBe(true);
+      expect(napplet.sent).toHaveLength(1);
+    } finally {
+      host.close();
+      restore();
+    }
+  }
+});
+
+test('rejected window messages close transferred ports and already-bound ports cannot be reused across frames', () => {
+  const shell = {
+    listeners: new Set<(event: MessageEvent) => void>(),
+    window: {
+      addEventListener(type: string, listener: (event: MessageEvent) => void) {
+        if (type === 'message') shell.listeners.add(listener);
+      },
+      removeEventListener(type: string, listener: (event: MessageEvent) => void) {
+        if (type === 'message') shell.listeners.delete(listener);
+      },
+    },
+  };
+  const first = fakeNappletFrame(shell);
+  const second = fakeNappletFrame(shell);
+  const restore = withGlobals({ window: shell.window, localStorage: {} });
+  const revokedFirst: NappletRevocation[] = [];
+  const revokedSecond: NappletRevocation[] = [];
+  const host1 = attachNappletHost({
+    ...base,
+    frame: first.frame,
+    identity: 'port-hygiene-1',
+    revoked: (reason) => revokedFirst.push(reason),
+  });
+  const host2 = attachNappletHost({
+    ...base,
+    frame: second.frame,
+    identity: 'port-hygiene-2',
+    revoked: (reason) => revokedSecond.push(reason),
+  });
+  try {
+    first.hello();
+    expect(revokedFirst).toEqual([]);
+
+    // Reusing first.port in second frame is rejected and closed.
+    second.post({ type: 'napplet.hello' }, { ports: [first.port] });
+    expect(revokedSecond).toEqual(['invalid-hello']);
+    expect(first.port.closed).toBe(true);
+
+    // Extra port sent in a second hello on first frame is also closed.
+    const extraPort = { closed: false, close() { extraPort.closed = true; } };
+    first.post({ type: 'napplet.hello' }, { ports: [extraPort] });
+    expect(revokedFirst).toEqual(['second-hello']);
+    expect(extraPort.closed).toBe(true);
+  } finally {
+    host1.close();
+    host2.close();
+    restore();
+  }
+});

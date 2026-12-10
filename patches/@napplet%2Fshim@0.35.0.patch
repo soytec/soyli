@@ -1,7 +1,18 @@
 diff --git a/dist/prelude.global.js b/dist/prelude.global.js
 --- a/dist/prelude.global.js
 +++ b/dist/prelude.global.js
-@@ -342,8 +342,13 @@
+@@ -1,5 +1,9 @@
+ "use strict";
+-var NappletShimPrelude = (() => {
++Object.defineProperty(globalThis, "NappletShimPrelude", {
++  configurable: true,
++  enumerable: false,
++  writable: false,
++  value: (() => {
+   var __defProp = Object.defineProperty;
+   var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+   var __getOwnPropNames = Object.getOwnPropertyNames;
+@@ -342,8 +346,13 @@ var NappletShimPrelude = (() => {
        }
      }
    }
@@ -16,7 +27,7 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
    }
  
    // ../nap/dist/chunk-GNKSDV4F.js
-@@ -351,7 +356,7 @@
+@@ -351,7 +360,7 @@ var NappletShimPrelude = (() => {
    var connection = null;
    var listeners = /* @__PURE__ */ new Set();
    function dispatch2(event) {
@@ -25,7 +36,7 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
      if (typeof message !== "object" || message === null || typeof message.type !== "string") return;
      for (const listener of listeners) listener(message);
    }
-@@ -432,7 +437,11 @@
+@@ -432,7 +441,11 @@ var NappletShimPrelude = (() => {
      });
    }
    function handleDelta(message) {
@@ -38,7 +49,7 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
      const entry = pending.get(message.requestId);
      if (!entry || entry.type !== "llm.generate.result") return;
      if (message.sequence !== entry.nextSequence) {
-@@ -440,7 +449,10 @@
+@@ -440,7 +453,10 @@ var NappletShimPrelude = (() => {
        return;
      }
      entry.nextSequence += 1;
@@ -50,7 +61,7 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
    }
    function handleLlmMessage(message) {
      if (message.type === "llm.delta") {
-@@ -469,6 +481,7 @@
+@@ -469,6 +485,7 @@ var NappletShimPrelude = (() => {
      return sendRequest("llm.describe", { handle }, REQUEST_TIMEOUT_MS);
    }
    function generate(request7, options = {}) {
@@ -58,7 +69,7 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
      const id = crypto.randomUUID();
      const promise = sendRequest("llm.generate", { request: request7 }, GENERATE_TIMEOUT_MS, id);
      const entry = pending.get(id);
-@@ -3921,6 +3934,8 @@
+@@ -3921,6 +3938,8 @@ var NappletShimPrelude = (() => {
      "webrtc.open.result",
      "webrtc.send",
      "webrtc.send.result",
@@ -67,13 +78,10 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
      "webrtc.close",
      "webrtc.close.result",
      "webrtc.event"
-@@ -3984,6 +3999,17 @@
-       (msg) => {
-         if (msg.type === "webrtc.send.result" && !msg.error) return void 0;
-         rejectResult(msg, "webrtc send failed");
-+      }
-+    );
-+  }
+@@ -3987,6 +4006,17 @@ var NappletShimPrelude = (() => {
+       }
+     );
+   }
 +  function sendBytes2(sessionId, bytes) {
 +    // No JSON retry here: a timeout leaves delivery unknown.
 +    return request2(
@@ -82,10 +90,13 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
 +      (msg) => {
 +        if (msg.type === "webrtc.sendBytes.result" && !msg.error) return void 0;
 +        rejectResult(msg, "webrtc sendBytes failed");
-       }
-     );
-   }
-@@ -5345,6 +5371,7 @@
++      }
++    );
++  }
+   function close2(sessionId, reason) {
+     return request2(
+       { type: "webrtc.close", id: crypto.randomUUID(), sessionId, ...reason ? { reason } : {} },
+@@ -5345,6 +5375,7 @@ var NappletShimPrelude = (() => {
        napplet.webrtc = {
          open: open3,
          send: send2,
@@ -93,25 +104,13 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
          close: close2,
          onEvent: onEvent2
        };
-@@ -5596,7 +5623,55 @@
+@@ -5596,7 +5627,21 @@ var NappletShimPrelude = (() => {
      return options.domains.filter((domain) => KNOWN_DOMAINS.has(domain));
    }
    function installNappletRuntimePrelude(options) {
 -    return installNappletGlobal({ domains: normalizePreludeDomains(options) });
++    Reflect.deleteProperty(globalThis, "NappletShimPrelude");
 +    const napplet = installNappletGlobal({ domains: normalizePreludeDomains(options) });
-+    // Explicit experimental resource profile. Only its envelopes cross this
-+    // adapter; neither the MessagePort nor a general transport is exposed.
-+    if (napplet.resource && typeof options.resourceProfile === "function" && !napplet.resource.soyFips) {
-+      const binding = options.resourceProfile(
-+        message => {
-+          if (message?.type === "resource.fips" && message.profile === "soy.fips/1") postToShell(message);
-+        },
-+        callback => onShellMessage(message => {
-+          if (["resource.fips.result", "resource.fips.changed"].includes(message.type) && message.profile === "soy.fips/1") callback(message);
-+        })
-+      );
-+      Object.defineProperty(napplet.resource, "soyFips", { value: binding, enumerable: true });
-+    }
 +    // Experimental tool registration stays on the same private NIP-5D port.
 +    if (typeof options.toolProfile === "function" && !napplet.webmcp) {
 +      const binding = options.toolProfile(
@@ -124,29 +123,17 @@ diff --git a/dist/prelude.global.js b/dist/prelude.global.js
 +      );
 +      Object.defineProperty(napplet, "webmcp", { value: binding, enumerable: true });
 +    }
-+    if (options.mouseCapture && !napplet.soyMouse) {
-+      let current;
-+      Object.defineProperty(napplet, "soyMouse", { value: Object.freeze({
-+        offer(callback) {
-+          if (typeof callback !== "function") throw new TypeError("Mouse listener required");
-+          current?.();
-+          const remove = onShellMessage(m => {
-+            if (m.profile === "soy.mouse/1" && (m.type === "mouse.input" || m.type === "mouse.state"))
-+              callback(m);
-+          });
-+          const close = () => {
-+            if (current !== close) return;
-+            current = undefined;
-+            remove();
-+            postToShell({ type: "mouse.withdraw", profile: "soy.mouse/1" });
-+          };
-+          current = close;
-+          postToShell({ type: "mouse.offer", profile: "soy.mouse/1" });
-+          return Object.freeze({ close });
-+        }
-+      }) });
-+    }
 +    return napplet;
    }
    function renderNappletRuntimePreludeCall(options) {
      return `globalThis.NappletShimPrelude.install(${JSON.stringify({
+@@ -5608,7 +5653,8 @@ var NappletShimPrelude = (() => {
+   }
+   var install = installNappletRuntimePrelude;
+   return __toCommonJS(prelude_exports);
+-})();
++})()
++});
+ /*! Bundled license information:
+ 
+ @noble/hashes/utils.js:

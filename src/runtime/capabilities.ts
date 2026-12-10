@@ -21,7 +21,7 @@ export const RUNTIME_DOMAINS = [
   'webrtc',
   'gamepad',
 ] as const;
-export const RUNTIME_PROFILE = 'space-playback-9-llm-cvm-payments';
+export const RUNTIME_PROFILE = 'space-playback-10-nip5d-hardened';
 
 // Only request types understood by this host. Notifications, responses and future
 // operations must be ignored, including unknown operations in supported domains.

@@ -123,7 +123,20 @@ export class PlaybackNostr {
   ) {
     const group = new Subscription(),
       eose = new Set<string>(),
+      healthyEose = new Set<string>(),
       closedRelays = new Set<string>();
+    const singleLimit =
+      !live && filters.length === 1 && typeof filters[0].limit === 'number'
+        ? filters[0].limit
+        : undefined;
+    let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    const clearSettle = () => {
+      if (settleTimer !== undefined) {
+        clearTimeout(settleTimer);
+        settleTimer = undefined;
+      }
+    };
+    group.add(clearSettle);
     if (this.scope.closed || !relays.length) {
       queueMicrotask(() => {
         done(
@@ -156,10 +169,28 @@ export class PlaybackNostr {
       group.add(() => clearTimeout(timerId));
     }
     const finish = (incomplete = true, error?: string) => {
+      clearSettle();
       if (!complete) {
         complete = true;
         done(incomplete, error);
       }
+    };
+    // For multi-relay one-shot reads, once a healthy relay completes EOSE and verified
+    // events have arrived, give slower peers a bounded grace window instead of waiting
+    // out the entire request deadline on one stalled public relay.
+    let settleWindow = Infinity;
+    const armGrace = () => {
+      if (live || complete || relays.length <= 1 || healthyEose.size === 0 || seen.size === 0) return;
+      const desired = singleLimit !== undefined && seen.size >= singleLimit ? 150 : 400;
+      if (desired >= settleWindow) return;
+      clearSettle();
+      const remaining = Math.max(1, timeout - (Date.now() - started));
+      const delay = Math.min(desired, remaining);
+      settleWindow = desired;
+      settleTimer = setTimeout(() => {
+        finish(true);
+        group.unsubscribe();
+      }, delay);
     };
     const stream = defer(() => this.pool.req(relays, filters, { live, timeoutMs: timeout }))
       .pipe(take(live ? Infinity : 2000), takeUntil(live ? NEVER : timer(timeout)))
@@ -179,6 +210,8 @@ export class PlaybackNostr {
                       [message.from],
                       message.reason ? new Error(message.reason) : undefined,
                     );
+            } else {
+              healthyEose.add(message.from);
             }
             eose.add(message.from);
             if (eose.size >= relays.length) {
@@ -188,6 +221,8 @@ export class PlaybackNostr {
                 group.unsubscribe();
                 if (live) terminal?.(failureReason);
               }
+            } else if (!live) {
+              armGrace();
             }
           }
           if (message.type !== 'EVENT') return;
@@ -216,6 +251,8 @@ export class PlaybackNostr {
                 readFailure('Verified event quota of 200 reached before relay EOSE.', relays),
               );
               group.unsubscribe();
+            } else if (!live) {
+              armGrace();
             }
           } catch {}
         },

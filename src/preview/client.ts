@@ -29,7 +29,6 @@ import { AgentToolsControl } from '#src/runtime/webmcp/control.tsx';
 import { SettingsControl } from '#src/runtime/components/settings-panel.tsx';
 import { MediaControls } from '#src/runtime/components/media-controls.tsx';
 import { declaredConfig } from '#src/runtime/config-schema.ts';
-import { FipsSettings } from '#src/runtime/fips/settings.tsx';
 import { MultiplayerSettings } from '#src/runtime/components/multiplayer-settings.tsx';
 
 createRoot(document.querySelector('#appearance')!).render(createElement(AppearanceControl));
@@ -94,9 +93,7 @@ const toolsRoot = createRoot(toolsSlot);
 const settingsRoot = createRoot(document.querySelector('#settings')!);
 const mediaRoot = createRoot(document.querySelector('#media')!);
 const networkRoot = createRoot(document.querySelector('#network-settings')!);
-networkRoot.render(
-  createElement('div', null, createElement(MultiplayerSettings), createElement(FipsSettings)),
-);
+networkRoot.render(createElement('div', null, createElement(MultiplayerSettings)));
 let settingsOpen = false;
 function settingsChanged(open: boolean) {
   settingsOpen = open;
@@ -261,7 +258,7 @@ async function refresh() {
       lifetime.signal,
       (verifiedHtml) => {
         declaration = declaredConfig(verifiedHtml);
-        return nappletPrelude(shim, declaration, undefined, true);
+        return nappletPrelude(shim, declaration);
       },
       {
         localUrl: new URL(`artifacts/${info.artifactHash}`, location.href).href,
@@ -277,7 +274,6 @@ async function refresh() {
     // Attach before the child's bootstrap can post shell.ready.
     stage.replaceChildren(frame);
     host = attachNappletHost({
-      mouseSurface: frame.parentElement ?? undefined,
       llm,
       intent: { workspace: intents.workspace, catalogId: info.intentCatalogId },
       theme: shellTheme,

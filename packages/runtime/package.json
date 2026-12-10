@@ -1,6 +1,6 @@
 {
   "name": "@soytec/runtime",
-  "version": "0.36.1",
+  "version": "0.37.0",
   "description": "Browser-safe NIP-5D napplet playback host, prelude, capability sessions, shell UI components, and shared browser Nostr/CVM helpers.",
   "type": "module",
   "license": "MIT",
@@ -121,46 +121,6 @@
       "types": "./dist/filesystem.d.ts",
       "default": "./dist/filesystem.js"
     },
-    "./fips-client": {
-      "types": "./dist/fips-client.d.ts",
-      "default": "./dist/fips-client.js"
-    },
-    "./fips/binding": {
-      "types": "./dist/fips/binding.d.ts",
-      "default": "./dist/fips/binding.js"
-    },
-    "./fips/contract": {
-      "types": "./dist/fips/contract.d.ts",
-      "default": "./dist/fips/contract.js"
-    },
-    "./fips/dashboard": {
-      "types": "./dist/fips/dashboard.d.ts",
-      "default": "./dist/fips/dashboard.js"
-    },
-    "./fips/host": {
-      "types": "./dist/fips/host.d.ts",
-      "default": "./dist/fips/host.js"
-    },
-    "./fips/policy": {
-      "types": "./dist/fips/policy.d.ts",
-      "default": "./dist/fips/policy.js"
-    },
-    "./fips/rpc": {
-      "types": "./dist/fips/rpc.d.ts",
-      "default": "./dist/fips/rpc.js"
-    },
-    "./fips/session": {
-      "types": "./dist/fips/session.d.ts",
-      "default": "./dist/fips/session.js"
-    },
-    "./fips/settings": {
-      "types": "./dist/fips/settings.d.ts",
-      "default": "./dist/fips/settings.js"
-    },
-    "./fips/transport": {
-      "types": "./dist/fips/transport.d.ts",
-      "default": "./dist/fips/transport.js"
-    },
     "./gamepad-session": {
       "types": "./dist/gamepad-session.d.ts",
       "default": "./dist/gamepad-session.js"
@@ -213,13 +173,13 @@
       "types": "./dist/map-publication-session.d.ts",
       "default": "./dist/map-publication-session.js"
     },
+    "./markup-scan": {
+      "types": "./dist/markup-scan.d.ts",
+      "default": "./dist/markup-scan.js"
+    },
     "./media-session": {
       "types": "./dist/media-session.d.ts",
       "default": "./dist/media-session.js"
-    },
-    "./mouse-capture": {
-      "types": "./dist/mouse-capture.d.ts",
-      "default": "./dist/mouse-capture.js"
     },
     "./multiplayer-permission": {
       "types": "./dist/multiplayer-permission.d.ts",
@@ -281,6 +241,10 @@
     "./prelude": {
       "types": "./dist/prelude.d.ts",
       "default": "./dist/prelude.js"
+    },
+    "./realm-lock": {
+      "types": "./dist/realm-lock.d.ts",
+      "default": "./dist/realm-lock.js"
     },
     "./resource-limits": {
       "types": "./dist/resource-limits.d.ts",
@@ -353,16 +317,12 @@
   },
   "dependencies": {
     "@contextvm/sdk": "0.14.3",
-    "@fips/core": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.56/fips-core-0.0.52.tgz",
-    "@fips/tcp": "https://github.com/mmalmi/fips-tcp/releases/download/fips-tcp-v0.2.4/fips-tcp-0.2.3.tgz",
-    "@fips/transport-websocket": "https://github.com/mmalmi/fips-ts/releases/download/runtime-v0.0.54/fips-transport-websocket-0.0.9.tgz",
-    "@hashtree/core": "0.3.2",
     "@modelcontextprotocol/sdk": "1.30.0",
     "@napplet/shim": "0.35.0",
     "@noble/hashes": "2.0.1",
     "@radix-ui/react-dialog": "1.1.23",
     "@scure/base": "2.4.0",
-    "@soytec/protocol": "0.36.1",
+    "@soytec/protocol": "0.37.0",
     "ajv": "8.20.0",
     "applesauce-core": "7.0.3",
     "applesauce-loaders": "7.0.2",

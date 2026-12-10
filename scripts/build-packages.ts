@@ -164,7 +164,6 @@ async function buildRuntime() {
     addFile('creator/helpers/app-data-contract.ts', 'app-data-contract.ts');
     addFile('creator/helpers/app-data.ts', 'app-data.ts');
     addFile('creator/helpers/gamepad.ts', 'input/gamepad.ts');
-    addFile('creator/helpers/fips-resource-client.ts', 'fips-client.ts');
     for (const name of [
       'nostr.ts',
       'outbox-routing.ts',
@@ -229,8 +228,10 @@ async function buildRuntime() {
         "export * from './artifact.ts';",
         "export * from './capabilities.ts';",
         "export * from './host.ts';",
+        "export * from './markup-scan.ts';",
         "export * from './playback.ts';",
         "export * from './prelude.ts';",
+        "export * from './realm-lock.ts';",
         "export { NAPPLET_SHIM_PRELUDE } from './shim.ts';",
         '',
       ].join('\n'),
@@ -290,7 +291,6 @@ async function buildCreator() {
     'creator/helpers/app-data-contract.ts': '@soytec/runtime/app-data-contract',
     'creator/helpers/app-data.ts': '@soytec/runtime/app-data',
     'creator/helpers/gamepad.ts': '@soytec/runtime/input/gamepad',
-    'creator/helpers/fips-resource-client.ts': '@soytec/runtime/fips-client',
     'services/nostr/nostr.ts': '@soytec/runtime/nostr',
     'services/nostr/outbox-routing.ts': '@soytec/runtime/nostr/outbox-routing',
     'services/nostr/outbox-store.ts': '@soytec/runtime/nostr/outbox-store',
